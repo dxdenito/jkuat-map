@@ -1,5 +1,6 @@
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.context import get_context
@@ -16,6 +17,21 @@ async def get_setting(session: AsyncSession, key: str, default: Any = None) -> A
         decrypted = decrypt(token) if token else None
         return decrypted if decrypted is not None else default
     return row.value.get("data", default)
+
+
+async def get_group(session: AsyncSession, prefix: str) -> dict[str, Any]:
+    result = await session.execute(
+        select(SiteSetting).where(SiteSetting.key.like(f"{prefix}.%"))
+    )
+    values: dict[str, Any] = {}
+    for row in result.scalars():
+        name = row.key[len(prefix) + 1 :]
+        if row.is_secret:
+            token = row.value.get("ciphertext")
+            values[name] = decrypt(token) if token else None
+        else:
+            values[name] = row.value.get("data")
+    return values
 
 
 async def set_setting(

@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
@@ -10,11 +11,16 @@ from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.db import engine, get_session
 from app.core.middleware import RequestContextMiddleware
+from app.services.outbox import run_worker
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    stop = asyncio.Event()
+    worker = asyncio.create_task(run_worker(stop))
     yield
+    stop.set()
+    await worker
     await engine.dispose()
 
 
