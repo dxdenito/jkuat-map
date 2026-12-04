@@ -1,10 +1,34 @@
 from geoalchemy2 import Geometry
-from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import (
+    Boolean,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
-from app.models.mixins import TimestampMixin
+from app.models.mixins import EditorMixin, TimestampMixin
+
+
+class Campus(TimestampMixin, Base):
+    __tablename__ = "campuses"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    slug: Mapped[str] = mapped_column(String(60), unique=True)
+    name: Mapped[str] = mapped_column(String(160))
+    map_width: Mapped[float] = mapped_column(Float, default=1000)
+    map_height: Mapped[float] = mapped_column(Float, default=1000)
+    underlay_path: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    georef: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class Category(Base):
@@ -21,9 +45,10 @@ class Category(Base):
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
 
 
-class Building(TimestampMixin, Base):
+class Building(EditorMixin, TimestampMixin, Base):
     __tablename__ = "buildings"
     __table_args__ = (
+        UniqueConstraint("campus_id", "code", name="uq_buildings_campus_code"),
         Index(
             "ix_buildings_search_trgm",
             "search_text",
@@ -33,7 +58,10 @@ class Building(TimestampMixin, Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    code: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    campus_id: Mapped[int] = mapped_column(
+        ForeignKey("campuses.id", ondelete="RESTRICT"), index=True
+    )
+    code: Mapped[str] = mapped_column(String(40), index=True)
     name: Mapped[str] = mapped_column(String(160))
     category_id: Mapped[int | None] = mapped_column(
         ForeignKey("categories.id", ondelete="SET NULL"), nullable=True
@@ -51,7 +79,7 @@ class Building(TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
-class Destination(TimestampMixin, Base):
+class Destination(EditorMixin, TimestampMixin, Base):
     __tablename__ = "destinations"
     __table_args__ = (
         Index(

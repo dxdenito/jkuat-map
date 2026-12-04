@@ -6,6 +6,7 @@ class Settings(BaseSettings):
 
     database_url: str
     secret_key: str
+    encryption_key: str
     access_token_minutes: int = 60
     cors_origins: list[str] = ["http://localhost:3000"]
 

@@ -6,9 +6,10 @@ from fastapi.middleware.gzip import GZipMiddleware
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import router as auth_router
+from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.db import engine, get_session
+from app.core.middleware import RequestContextMiddleware
 
 
 @asynccontextmanager
@@ -25,9 +26,11 @@ app.add_middleware(
     allow_origins=settings.cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID"],
 )
+app.add_middleware(RequestContextMiddleware)
 
-app.include_router(auth_router)
+app.include_router(api_router, prefix="/api/v1")
 
 
 @app.get("/health")

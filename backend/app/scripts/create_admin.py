@@ -19,11 +19,11 @@ async def create(email: str, password: str) -> str:
                 email=email,
                 password_hash=hash_password(password),
                 full_name="Administrator",
-                role="admin",
+                role="super_admin",
             )
         )
         await session.commit()
-    return "Admin created"
+    return "Super Admin created"
 
 
 async def main(email: str):

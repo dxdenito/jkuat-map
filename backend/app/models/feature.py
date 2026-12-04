@@ -6,10 +6,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
-from app.models.mixins import TimestampMixin
+from app.models.mixins import EditorMixin, TimestampMixin
 
 
-class Feature(TimestampMixin, Base):
+class Feature(EditorMixin, TimestampMixin, Base):
     __tablename__ = "features"
     __table_args__ = (
         Index(
@@ -21,6 +21,9 @@ class Feature(TimestampMixin, Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    campus_id: Mapped[int] = mapped_column(
+        ForeignKey("campuses.id", ondelete="RESTRICT"), index=True
+    )
     category_id: Mapped[int | None] = mapped_column(
         ForeignKey("categories.id", ondelete="SET NULL"), nullable=True
     )
@@ -43,6 +46,9 @@ class MapVersion(Base):
     __tablename__ = "map_versions"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    campus_id: Mapped[int] = mapped_column(
+        ForeignKey("campuses.id", ondelete="RESTRICT"), index=True
+    )
     published_by: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

@@ -2,9 +2,12 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.context import get_context
 from app.core.db import get_session
+from app.core.permissions import Permission, has_permission
 from app.core.security import decode_access_token
 from app.models.user import User
+from app.services import audit
 
 bearer = HTTPBearer(auto_error=False)
 
@@ -29,12 +32,27 @@ async def get_current_user(
     user = await session.get(User, int(payload["sub"]))
     if user is None or not user.is_active:
         raise unauthorized()
+    ctx = get_context()
+    if ctx is not None:
+        ctx.actor_id = user.id
+        ctx.actor_email = user.email
+        ctx.actor_role = user.role
     return user
 
 
-def require_roles(*roles: str):
-    async def checker(user: User = Depends(get_current_user)) -> User:
-        if user.role not in roles:
+def require_permission(permission: Permission):
+    async def checker(
+        user: User = Depends(get_current_user),
+        session: AsyncSession = Depends(get_session),
+    ) -> User:
+        if not has_permission(user.role, permission):
+            await audit.record(
+                session,
+                "auth.permission_denied",
+                outcome="denied",
+                meta={"permission": permission.value},
+            )
+            await session.commit()
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
         return user
 
