@@ -11,6 +11,17 @@ class PointGeometry(BaseModel):
     coordinates: Position
 
 
+class LineStringGeometry(BaseModel):
+    type: Literal["LineString"]
+    coordinates: list[Position]
+
+    @model_validator(mode="after")
+    def check_points(self):
+        if len(self.coordinates) < 2 or len(self.coordinates) > 2000:
+            raise ValueError("A line needs between 2 and 2000 points")
+        return self
+
+
 class PolygonGeometry(BaseModel):
     type: Literal["Polygon"]
     coordinates: list[list[Position]]
@@ -27,3 +38,8 @@ class PolygonGeometry(BaseModel):
         if total > 2000:
             raise ValueError("The polygon has too many points")
         return self
+
+
+AnyGeometry = Annotated[
+    PointGeometry | LineStringGeometry | PolygonGeometry, Field(discriminator="type")
+]

@@ -25,3 +25,8 @@ def destination_search_text(
     return build_search_text(
         name, kind.replace("_", " "), building_name, building_code, aliases=aliases
     )
+
+def feature_search_text(name: str, layer: str, aliases: list[str]) -> str:
+    if not name:
+        return ""
+    return build_search_text(name, layer.replace("_", " "), aliases=aliases)

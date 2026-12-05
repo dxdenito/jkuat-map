@@ -18,7 +18,8 @@ from app.services.buildings import (
     refresh_destination_search,
     serialize_building,
 )
-from app.services.geo import geom_expr, invalid_reason, within_bounds
+from app.services.geo import geom_expr
+from app.services.map_access import check_geometry, resolve_campus
 from app.services.text import building_search_text, normalize
 
 router = APIRouter(prefix="/buildings", tags=["buildings"])
@@ -35,25 +36,6 @@ SIMPLE_FIELDS = (
 )
 NON_NULL_FIELDS = ("code", "name", "description", "aliases", "footprint", "style", "is_active")
 DUPLICATE_CODE = "A building with this code already exists"
-
-
-async def resolve_campus(session: AsyncSession, campus_id: int | None) -> Campus:
-    if campus_id is None:
-        stmt = select(Campus).where(Campus.is_default.is_(True), Campus.is_active.is_(True))
-    else:
-        stmt = select(Campus).where(Campus.id == campus_id, Campus.is_active.is_(True))
-    campus = (await session.execute(stmt)).scalar_one_or_none()
-    if campus is None:
-        raise HTTPException(status_code=404, detail="Campus not found")
-    return campus
-
-
-async def check_geometry(session: AsyncSession, geojson: dict, campus: Campus) -> None:
-    if not within_bounds(geojson, campus.map_width, campus.map_height):
-        raise HTTPException(status_code=422, detail="Geometry lies outside the campus map area")
-    reason = await invalid_reason(session, geojson)
-    if reason:
-        raise HTTPException(status_code=422, detail=f"Invalid geometry: {reason}")
 
 
 async def check_refs(

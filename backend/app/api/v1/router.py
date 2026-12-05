@@ -7,6 +7,10 @@ from app.api.v1 import (
     buildings,
     categories,
     destinations,
+    edges,
+    features,
+    network,
+    nodes,
     notifications,
     settings,
 )
@@ -19,3 +23,7 @@ api_router.include_router(notifications.router)
 api_router.include_router(categories.router)
 api_router.include_router(buildings.router)
 api_router.include_router(destinations.router)
+api_router.include_router(nodes.router)
+api_router.include_router(edges.router)
+api_router.include_router(features.router)
+api_router.include_router(network.router)
