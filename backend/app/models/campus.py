@@ -48,7 +48,13 @@ class Category(Base):
 class Building(EditorMixin, TimestampMixin, Base):
     __tablename__ = "buildings"
     __table_args__ = (
-        UniqueConstraint("campus_id", "code", name="uq_buildings_campus_code"),
+        Index(
+            "uq_buildings_campus_code_active",
+            "campus_id",
+            "code",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
         Index(
             "ix_buildings_search_trgm",
             "search_text",
@@ -67,6 +73,9 @@ class Building(EditorMixin, TimestampMixin, Base):
         ForeignKey("categories.id", ondelete="SET NULL"), nullable=True
     )
     description: Mapped[str] = mapped_column(Text, default="")
+    aliases: Mapped[list[str]] = mapped_column(
+        ARRAY(String), default=list, server_default=text("'{}'")
+    )
     footprint = mapped_column(Geometry("POLYGON", srid=0))
     label_point = mapped_column(Geometry("POINT", srid=0), nullable=True)
     entrance_node_id: Mapped[int | None] = mapped_column(
