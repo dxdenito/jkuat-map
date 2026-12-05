@@ -100,3 +100,21 @@ export type SearchResult = {
   target_node_id: number | null;
   score: number;
 };
+
+export type RouteStep = {
+  maneuver: string;
+  text: string;
+  street: string | null;
+  distance: number;
+  at: number;
+  point: Pt;
+};
+
+export type Route = {
+  distance: number;
+  duration: number;
+  polyline: Pt[];
+  steps: RouteStep[];
+  start: { mode: "node" | "point"; node_id: number | null; point: Pt; offset: number };
+  destination: { node_id: number; point: Pt };
+};

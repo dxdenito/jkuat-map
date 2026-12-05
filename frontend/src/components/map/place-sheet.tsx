@@ -16,6 +16,8 @@ type View = {
   description: string;
   destinations: Destination[];
   activeId?: number;
+  nodeId: number | null;
+  destinationName: string;
 };
 
 function titleCase(value: string): string {
@@ -39,6 +41,8 @@ function describe(selection: Selection, map: PreparedMap): View | null {
         description: active.description,
         destinations: building.destinations,
         activeId: active.id,
+        nodeId: building.entrance_node_id,
+        destinationName: active.name,
       };
     }
     return {
@@ -47,6 +51,8 @@ function describe(selection: Selection, map: PreparedMap): View | null {
       badge: "Building",
       description: building.description,
       destinations: building.destinations,
+      nodeId: building.entrance_node_id,
+      destinationName: building.name,
     };
   }
 
@@ -57,24 +63,41 @@ function describe(selection: Selection, map: PreparedMap): View | null {
       title: feature.name,
       subtitle: "",
       badge: LAYER_LABELS[feature.layer] ?? "Facility",
-      description: feature.description ?? "",
+      description: "",
       destinations: [],
+      nodeId: feature.access_node_id,
+      destinationName: feature.name,
     };
   }
 
   const target = map.targets.get(selection.key);
   if (!target) return null;
-  return { title: target.name, subtitle: "", badge: "Gate", description: "", destinations: [] };
+  return {
+    title: target.name,
+    subtitle: "",
+    badge: "Gate",
+    description: "",
+    destinations: [],
+    nodeId: id,
+    destinationName: target.name,
+  };
 }
 
 type Props = {
   selection: Selection | null;
   map: PreparedMap;
   onSelectDestination: (destinationId: number) => void;
+  onDirections: (nodeId: number, name: string) => void;
   onClose: () => void;
 };
 
-export function PlaceSheet({ selection, map, onSelectDestination, onClose }: Props) {
+export function PlaceSheet({
+  selection,
+  map,
+  onSelectDestination,
+  onDirections,
+  onClose,
+}: Props) {
   const view = selection ? describe(selection, map) : null;
 
   return (
@@ -110,9 +133,10 @@ export function PlaceSheet({ selection, map, onSelectDestination, onClose }: Pro
 
           <button
             type="button"
-            disabled
-            title="Directions arrive in an upcoming step"
-            className="mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand text-sm font-medium text-on-brand opacity-60"
+            disabled={view.nodeId === null}
+            onClick={() => view.nodeId !== null && onDirections(view.nodeId, view.destinationName)}
+            title={view.nodeId === null ? "This place has no walkable entrance yet" : undefined}
+            className="mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand text-sm font-medium text-on-brand transition-colors hover:bg-brand-strong disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Navigation className="size-4" />
             Get directions

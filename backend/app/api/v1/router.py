@@ -5,6 +5,7 @@ from app.api.v1 import (
     audit,
     auth,
     buildings,
+    campuses,
     categories,
     destinations,
     edges,
@@ -22,6 +23,7 @@ api_router.include_router(auth.router)
 api_router.include_router(audit.router)
 api_router.include_router(settings.router)
 api_router.include_router(notifications.router)
+api_router.include_router(campuses.router)
 api_router.include_router(categories.router)
 api_router.include_router(buildings.router)
 api_router.include_router(destinations.router)

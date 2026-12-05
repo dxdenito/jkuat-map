@@ -60,3 +60,51 @@
     animation: none;
   }
 }
+
+@keyframes route-flow {
+  to {
+    stroke-dashoffset: -14.1;
+  }
+}
+
+.map-svg .route-flow {
+  animation: route-flow 0.9s linear infinite;
+}
+
+@keyframes turn-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.3);
+  }
+}
+
+.map-svg .turn-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: turn-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes dot-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 0.15;
+  }
+}
+
+.map-svg .dot-halo {
+  animation: dot-pulse 2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-svg .route-flow,
+  .map-svg .turn-ring,
+  .map-svg .dot-halo {
+    animation: none;
+  }
+}

@@ -11,6 +11,8 @@ import type { Bounds } from "@/lib/map/shapes";
 
 export type Insets = { top: number; right: number; bottom: number; left: number };
 
+export type FocusOptions = { spread?: number; minFactor?: number };
+
 type View = { k: number; x: number; y: number };
 
 type Options = {
@@ -20,7 +22,7 @@ type Options = {
   width: number;
   height: number;
   ready: boolean;
-  onTap: (target: Element | null) => void;
+  onTap: (target: Element | null, client: { x: number; y: number }) => void;
 };
 
 const ZOOM_FAR = 1.6;
@@ -224,7 +226,7 @@ export function useViewport({
       gesture.current.moved <= TAP_DISTANCE &&
       performance.now() - gesture.current.startedAt < TAP_TIME
     ) {
-      tapRef.current(gesture.current.target);
+      tapRef.current(gesture.current.target, { x: event.clientX, y: event.clientY });
     }
   }, []);
 
@@ -255,14 +257,15 @@ export function useViewport({
   }, [fitTarget, animateTo]);
 
   const focus = useCallback(
-    (bounds: Bounds, insets: Insets) => {
+    (bounds: Bounds, insets: Insets, options: FocusOptions = {}) => {
+      const { spread = 2.4, minFactor = 2.2 } = options;
       const { w, h } = size.current;
       const availW = Math.max(120, w - insets.left - insets.right);
       const availH = Math.max(120, h - insets.top - insets.bottom);
       const bw = Math.max(bounds.maxX - bounds.minX, 40);
       const bh = Math.max(bounds.maxY - bounds.minY, 40);
-      const wanted = Math.min(availW / (bw * 2.4), availH / (bh * 2.4));
-      const k = limitK(Math.max(base.current * 2.2, wanted));
+      const wanted = Math.min(availW / (bw * spread), availH / (bh * spread));
+      const k = limitK(Math.max(base.current * minFactor, wanted));
       const cx = (bounds.minX + bounds.maxX) / 2;
       const cy = (bounds.minY + bounds.maxY) / 2;
       touched.current = true;
@@ -275,13 +278,23 @@ export function useViewport({
     [animateTo, limitK],
   );
 
+  const toWorld = useCallback(
+    (clientX: number, clientY: number): [number, number] => {
+      const element = containerRef.current;
+      const rect = element ? element.getBoundingClientRect() : { left: 0, top: 0 };
+      const v = view.current;
+      return [(clientX - rect.left - v.x) / v.k, (clientY - rect.top - v.y) / v.k];
+    },
+    [containerRef],
+  );
+
   const handlers = useMemo(
     () => ({ onPointerDown, onPointerMove, onPointerUp, onPointerCancel }),
     [onPointerDown, onPointerMove, onPointerUp, onPointerCancel],
   );
 
   return useMemo(
-    () => ({ handlers, zoomBy, fit, focus }),
-    [handlers, zoomBy, fit, focus],
+    () => ({ handlers, zoomBy, fit, focus, toWorld }),
+    [handlers, zoomBy, fit, focus, toWorld],
   );
 }
