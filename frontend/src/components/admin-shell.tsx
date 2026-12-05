@@ -9,17 +9,18 @@ import {
   Landmark,
   LayoutDashboard,
   LogOut,
+  Mail,
   Map,
   Menu,
   ScrollText,
-  Settings,
   Users,
   X,
   type LucideIcon,
 } from "lucide-react";
+import { NotificationBell, NotificationsProvider } from "@/components/notification-bell";
+import { Logo, cx } from "@/components/ui";
 import { useAuth } from "@/lib/auth";
 import { roleLabel, type Role, type User } from "@/lib/types";
-import { Logo, cx } from "@/components/ui";
 
 type NavItem = {
   href: string;
@@ -36,8 +37,8 @@ const NAV: NavItem[] = [
   { href: "/admin/offices", label: "Offices", icon: Briefcase, ready: false },
   { href: "/admin/facilities", label: "Facilities", icon: Landmark, ready: false },
   { href: "/admin/users", label: "Users", icon: Users, ready: false, roles: ["super_admin"] },
-  { href: "/admin/audit", label: "Audit log", icon: ScrollText, ready: false, roles: ["super_admin"] },
-  { href: "/admin/settings", label: "Settings", icon: Settings, ready: false, roles: ["super_admin"] },
+  { href: "/admin/audit", label: "Audit log", icon: ScrollText, ready: true, roles: ["super_admin"] },
+  { href: "/admin/settings/email", label: "Email settings", icon: Mail, ready: true, roles: ["super_admin"] },
 ];
 
 function NavList({ user, onNavigate }: { user: User; onNavigate?: () => void }) {
@@ -146,58 +147,66 @@ export function AdminShell({ user, children }: { user: User; children: ReactNode
   }, [open]);
 
   return (
-    <div className="min-h-dvh md:grid md:grid-cols-[17rem_1fr]">
-      <aside className="sticky top-0 hidden h-dvh flex-col gap-6 border-r border-line bg-surface p-4 md:flex">
-        <Brand />
-        <div className="flex-1 overflow-y-auto">
-          <NavList user={user} />
-        </div>
-        <UserCard user={user} />
-      </aside>
+    <NotificationsProvider>
+      <div className="min-h-dvh md:grid md:grid-cols-[17rem_1fr]">
+        <aside className="sticky top-0 hidden h-dvh flex-col gap-6 border-r border-line bg-surface p-4 md:flex">
+          <div className="flex items-center justify-between gap-2">
+            <Brand />
+            <NotificationBell />
+          </div>
+          <div className="flex-1 overflow-y-auto">
+            <NavList user={user} />
+          </div>
+          <UserCard user={user} />
+        </aside>
 
-      <div className="min-w-0">
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-line bg-surface/90 px-4 pb-3 pt-[calc(env(safe-area-inset-top)+0.75rem)] backdrop-blur md:hidden">
-          <Brand />
-          <button
-            type="button"
-            onClick={() => setOpen(true)}
-            aria-label="Open menu"
-            className="flex size-10 items-center justify-center rounded-xl border border-line"
-          >
-            <Menu className="size-5" />
-          </button>
-        </header>
-
-        <main className="mx-auto w-full max-w-6xl px-4 py-6 md:px-8 md:py-10">{children}</main>
-      </div>
-
-      {open && (
-        <div className="fixed inset-0 z-40 md:hidden">
-          <button
-            type="button"
-            aria-label="Close menu"
-            onClick={() => setOpen(false)}
-            className="absolute inset-0 bg-black/40"
-          />
-          <div className="absolute inset-y-0 left-0 flex w-[82%] max-w-xs flex-col gap-6 bg-surface p-4 pt-[calc(env(safe-area-inset-top)+1rem)] shadow-xl">
-            <div className="flex items-center justify-between">
-              <Brand />
+        <div className="min-w-0">
+          <header className="sticky top-0 z-30 flex items-center justify-between border-b border-line bg-surface/90 px-4 pb-3 pt-[calc(env(safe-area-inset-top)+0.75rem)] backdrop-blur md:hidden">
+            <Brand />
+            <div className="flex items-center gap-2">
+              <NotificationBell />
               <button
                 type="button"
-                onClick={() => setOpen(false)}
-                aria-label="Close menu"
-                className="flex size-9 items-center justify-center rounded-xl hover:bg-brand-soft"
+                onClick={() => setOpen(true)}
+                aria-label="Open menu"
+                className="flex size-10 items-center justify-center rounded-xl border border-line"
               >
-                <X className="size-5" />
+                <Menu className="size-5" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto">
-              <NavList user={user} onNavigate={() => setOpen(false)} />
-            </div>
-            <UserCard user={user} />
-          </div>
+          </header>
+
+          <main className="mx-auto w-full max-w-6xl px-4 py-6 md:px-8 md:py-10">{children}</main>
         </div>
-      )}
-    </div>
+
+        {open && (
+          <div className="fixed inset-0 z-40 md:hidden">
+            <button
+              type="button"
+              aria-label="Close menu"
+              onClick={() => setOpen(false)}
+              className="absolute inset-0 bg-black/40"
+            />
+            <div className="absolute inset-y-0 left-0 flex w-[82%] max-w-xs flex-col gap-6 bg-surface p-4 pt-[calc(env(safe-area-inset-top)+1rem)] shadow-xl">
+              <div className="flex items-center justify-between">
+                <Brand />
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  aria-label="Close menu"
+                  className="flex size-9 items-center justify-center rounded-xl hover:bg-brand-soft"
+                >
+                  <X className="size-5" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto">
+                <NavList user={user} onNavigate={() => setOpen(false)} />
+              </div>
+              <UserCard user={user} />
+            </div>
+          </div>
+        )}
+      </div>
+    </NotificationsProvider>
   );
 }

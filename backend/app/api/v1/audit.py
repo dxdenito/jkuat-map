@@ -17,6 +17,7 @@ async def list_audit_logs(
     limit: int = Query(50, ge=1, le=200),
     before_id: int | None = None,
     action: str | None = None,
+    outcome: str | None = None,
     actor_id: int | None = None,
     entity_type: str | None = None,
     entity_id: str | None = None,
@@ -28,6 +29,8 @@ async def list_audit_logs(
         stmt = stmt.where(AuditLog.id < before_id)
     if action:
         stmt = stmt.where(AuditLog.action == action)
+    if outcome:
+        stmt = stmt.where(AuditLog.outcome == outcome)
     if actor_id is not None:
         stmt = stmt.where(AuditLog.actor_id == actor_id)
     if entity_type:

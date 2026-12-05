@@ -1,4 +1,9 @@
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from "react";
+import type {
+  ButtonHTMLAttributes,
+  InputHTMLAttributes,
+  ReactNode,
+  SelectHTMLAttributes,
+} from "react";
 
 export function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(" ");
@@ -90,13 +95,99 @@ export function Field({ label, hint, className, ...props }: FieldProps) {
       <span className="mb-1.5 block text-sm font-medium">{label}</span>
       <input
         className={cx(
-          "h-11 w-full rounded-xl border border-line bg-surface px-3.5 text-[15px] outline-none transition placeholder:text-muted/70 focus:border-brand focus:ring-4 focus:ring-brand/15",
+          "h-11 w-full rounded-xl border border-line bg-surface px-3.5 text-[15px] outline-none transition placeholder:text-muted/70 focus:border-brand focus:ring-4 focus:ring-brand/15 disabled:opacity-60",
           className,
         )}
         {...props}
       />
       {hint && <span className="mt-1.5 block text-xs text-muted">{hint}</span>}
     </label>
+  );
+}
+
+type SelectFieldProps = SelectHTMLAttributes<HTMLSelectElement> & {
+  label: string;
+};
+
+export function SelectField({ label, className, children, ...props }: SelectFieldProps) {
+  return (
+    <label className="block">
+      <span className="mb-1.5 block text-sm font-medium">{label}</span>
+      <select
+        className={cx(
+          "h-11 w-full rounded-xl border border-line bg-surface px-3 text-[15px] outline-none transition focus:border-brand focus:ring-4 focus:ring-brand/15",
+          className,
+        )}
+        {...props}
+      >
+        {children}
+      </select>
+    </label>
+  );
+}
+
+export function Switch({
+  checked,
+  onChange,
+  label,
+  description,
+}: {
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  label: string;
+  description?: string;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <div className="min-w-0">
+        <p className="text-sm font-medium">{label}</p>
+        {description && <p className="mt-0.5 text-xs text-muted">{description}</p>}
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        onClick={() => onChange(!checked)}
+        className={cx(
+          "relative h-7 w-12 shrink-0 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
+          checked ? "bg-brand" : "bg-line",
+        )}
+      >
+        <span
+          className={cx(
+            "absolute left-1 top-1 size-5 rounded-full bg-white shadow transition-transform",
+            checked && "translate-x-5",
+          )}
+        />
+      </button>
+    </div>
+  );
+}
+
+const tones = {
+  neutral: "bg-brand-soft text-muted",
+  success: "bg-brand-soft text-brand",
+  danger: "bg-danger/10 text-danger",
+  warning: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+};
+
+export function Badge({
+  tone = "neutral",
+  children,
+}: {
+  tone?: keyof typeof tones;
+  children: ReactNode;
+}) {
+  return (
+    <span
+      className={cx(
+        "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
+        tones[tone],
+      )}
+    >
+      {children}
+    </span>
   );
 }
 

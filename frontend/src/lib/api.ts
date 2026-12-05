@@ -40,7 +40,7 @@ function errorMessage(data: unknown, fallback: string): string {
     if (typeof detail === "string") return detail;
     if (Array.isArray(detail) && detail.length > 0) {
       const first = detail[0] as { msg?: unknown };
-      if (typeof first?.msg === "string") return first.msg;
+      if (typeof first?.msg === "string") return first.msg.replace(/^Value error,\s*/, "");
     }
   }
   return fallback;
