@@ -1,0 +1,62 @@
+.map-svg {
+  --k: 1;
+  display: block;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.map-svg .pin-scale {
+  transform: scale(calc(1 / var(--k)));
+}
+
+.map-svg .lbl-text {
+  font-size: 12px;
+  font-weight: 600;
+  fill: #24493a;
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: rgba(255, 255, 255, 0.94);
+  stroke-width: 3.5px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.map-svg .lbl-mid,
+.map-svg .lbl-near {
+  display: none;
+}
+
+.map-svg[data-zoom="mid"] .lbl-mid,
+.map-svg[data-zoom="near"] .lbl-mid,
+.map-svg[data-zoom="near"] .lbl-near {
+  display: inline;
+}
+
+.map-svg [data-target] {
+  cursor: pointer;
+}
+
+.map-svg [data-target]:hover > path:first-child {
+  filter: brightness(0.97);
+}
+
+@keyframes sel-pulse {
+  0%,
+  100% {
+    stroke-opacity: 1;
+  }
+  50% {
+    stroke-opacity: 0.4;
+  }
+}
+
+.map-svg .sel-outline {
+  animation: sel-pulse 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-svg .sel-outline {
+    animation: none;
+  }
+}
