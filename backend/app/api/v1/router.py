@@ -9,9 +9,11 @@ from app.api.v1 import (
     destinations,
     edges,
     features,
+    map,
     network,
     nodes,
     notifications,
+    public,
     settings,
 )
 
@@ -27,3 +29,5 @@ api_router.include_router(nodes.router)
 api_router.include_router(edges.router)
 api_router.include_router(features.router)
 api_router.include_router(network.router)
+api_router.include_router(map.router)
+api_router.include_router(public.router)
