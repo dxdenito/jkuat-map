@@ -60,3 +60,20 @@ export function insideCampus(point: Pt, width: number, height: number, margin: n
     point[1] <= height + margin
   );
 }
+
+export function toGeo(point: Pt, georef: Georef): { lat: number; lng: number } | null {
+  if (!georef.origin || !georef.affine) return null;
+  const [a, b, c, d, e, f] = georef.affine;
+  const determinant = a * e - b * d;
+  if (Math.abs(determinant) < 1e-12) return null;
+  const dx = point[0] - c;
+  const dy = point[1] - f;
+  const east = (e * dx - b * dy) / determinant;
+  const north = (-d * dx + a * dy) / determinant;
+  return {
+    lat: georef.origin.lat + north / METERS_PER_DEG_LAT,
+    lng:
+      georef.origin.lng +
+      east / (METERS_PER_DEG_LNG * Math.cos((georef.origin.lat * Math.PI) / 180)),
+  };
+}

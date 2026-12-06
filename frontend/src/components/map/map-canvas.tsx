@@ -6,9 +6,9 @@ import type { LayerState } from "@/lib/map/layers";
 import type { PreparedMap } from "@/lib/map/prepare";
 import { COLORS, WIDTHS } from "@/lib/map/style";
 
-type StaticProps = { map: PreparedMap; layers: LayerState };
+type StaticProps = { map: PreparedMap; layers: LayerState; hiddenId?: number | null };
 
-const StaticLayers = memo(function StaticLayers({ map, layers }: StaticProps) {
+const StaticLayers = memo(function StaticLayers({ map, layers, hiddenId }: StaticProps) {
   return (
     <>
       <path
@@ -103,28 +103,30 @@ const StaticLayers = memo(function StaticLayers({ map, layers }: StaticProps) {
       )}
 
       {layers.buildings &&
-        map.buildings.map((building) => (
-          <g key={building.id} data-target={`building:${building.id}`}>
-            <path
-              d={building.d}
-              fill={building.fill}
-              stroke={building.stroke}
-              strokeWidth={3}
-              strokeLinejoin="round"
-            />
-            {building.details && (
+        map.buildings
+          .filter((building) => building.id !== hiddenId)
+          .map((building) => (
+            <g key={building.id} data-target={`building:${building.id}`}>
               <path
-                d={building.details}
-                fill="none"
+                d={building.d}
+                fill={building.fill}
                 stroke={building.stroke}
-                strokeOpacity={0.55}
-                strokeWidth={2}
-                strokeLinecap="round"
-                pointerEvents="none"
+                strokeWidth={3}
+                strokeLinejoin="round"
               />
-            )}
-          </g>
-        ))}
+              {building.details && (
+                <path
+                  d={building.details}
+                  fill="none"
+                  stroke={building.stroke}
+                  strokeOpacity={0.55}
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                  pointerEvents="none"
+                />
+              )}
+            </g>
+          ))}
 
       {layers.markers &&
         map.markers.map((marker) => (
@@ -157,10 +159,11 @@ type CanvasProps = {
   layers: LayerState;
   svgRef: RefObject<SVGSVGElement | null>;
   worldRef: RefObject<SVGGElement | null>;
+  hiddenId?: number | null;
   children?: ReactNode;
 };
 
-export function MapCanvas({ map, layers, svgRef, worldRef, children }: CanvasProps) {
+export function MapCanvas({ map, layers, svgRef, worldRef, hiddenId, children }: CanvasProps) {
   return (
     <svg ref={svgRef} className="map-svg size-full" role="img" aria-label="Interactive campus map">
       <defs>
@@ -169,7 +172,7 @@ export function MapCanvas({ map, layers, svgRef, worldRef, children }: CanvasPro
         </filter>
       </defs>
       <g ref={worldRef}>
-        <StaticLayers map={map} layers={layers} />
+        <StaticLayers map={map} layers={layers} hiddenId={hiddenId} />
         {children}
       </g>
     </svg>

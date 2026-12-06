@@ -32,7 +32,7 @@ type NavItem = {
 
 const NAV: NavItem[] = [
   { href: "/admin", label: "Dashboard", icon: LayoutDashboard, ready: true },
-  { href: "/admin/map", label: "Map editor", icon: Map, ready: false },
+  { href: "/admin/map", label: "Map editor", icon: Map, ready: true },
   { href: "/admin/buildings", label: "Buildings", icon: Building2, ready: false },
   { href: "/admin/offices", label: "Offices", icon: Briefcase, ready: false },
   { href: "/admin/facilities", label: "Facilities", icon: Landmark, ready: false },
@@ -136,6 +136,7 @@ function Brand() {
 
 export function AdminShell({ user, children }: { user: User; children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const pathname = usePathname();
 
   useEffect(() => {
     if (!open) return;
@@ -176,7 +177,15 @@ export function AdminShell({ user, children }: { user: User; children: ReactNode
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-6xl px-4 py-6 md:px-8 md:py-10">{children}</main>
+          <main
+            className={
+              pathname.startsWith("/admin/map")
+                ? "relative h-[calc(100dvh-4.6rem)] w-full md:h-dvh"
+                : "mx-auto w-full max-w-6xl px-4 py-6 md:px-8 md:py-10"
+            }
+          >
+            {children}
+          </main>
         </div>
 
         {open && (

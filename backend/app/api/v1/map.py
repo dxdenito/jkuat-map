@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -14,7 +14,7 @@ from app.models.user import User
 from app.services import audit
 from app.services.map_access import resolve_campus
 from app.services.notifications import notify
-from app.services.publish import publish
+from app.services.publish import build_snapshot, compact, publish
 
 router = APIRouter(prefix="/map", tags=["map"])
 
@@ -40,6 +40,21 @@ class VersionOut(BaseModel):
     published_by: int | None
     published_at: datetime
     stats: dict
+
+
+@router.get("/working")
+async def working_copy(
+    campus_id: int | None = None,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(require_permission(Permission.MAP_EDIT)),
+):
+    campus = await resolve_campus(session, campus_id)
+    snapshot, _, _ = await build_snapshot(session, campus, 0)
+    return Response(
+        content=compact(snapshot),
+        media_type="application/json",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.post("/publish", response_model=PublishOut)
