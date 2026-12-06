@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     login_max_failures_email: int = 5
     login_max_failures_ip: int = 20
     cors_origins: list[str] = ["http://localhost:3000"]
+    media_dir: str = "media"
 
 
 settings = Settings()

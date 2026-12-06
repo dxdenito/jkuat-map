@@ -16,6 +16,7 @@ from app.services import audit
 from app.services.geo import geojson_out, geom_expr, parse_geojson
 from app.services.map_access import check_geometry, resolve_campus
 from app.services.text import feature_search_text, normalize
+from app.services.network_edit import nearest_node_to
 
 router = APIRouter(prefix="/features", tags=["features"])
 
@@ -151,6 +152,11 @@ async def create_feature(
     geometry = data.geometry.model_dump(mode="json")
     await check_geometry(session, geometry, campus)
     await check_refs(session, data.category_id, data.access_node_id)
+    access_node_id = data.access_node_id
+    if access_node_id is None and data.is_searchable:
+        nearby = await nearest_node_to(session, campus.id, geometry, 120.0)
+        if nearby is not None:
+            access_node_id = nearby.id
 
     feature = Feature(
         campus_id=campus.id,
@@ -160,7 +166,7 @@ async def create_feature(
         description=data.description,
         aliases=data.aliases,
         geom=geom_expr(geometry),
-        access_node_id=data.access_node_id,
+        access_node_id=access_node_id,
         style=data.style,
         properties=data.properties,
         search_text=feature_search_text(data.name, data.layer, data.aliases),
@@ -208,6 +214,11 @@ async def update_feature(
     for key in SIMPLE_FIELDS:
         if key in fields:
             setattr(feature, key, fields[key])
+
+    if "geometry" in fields and "access_node_id" not in fields and feature.is_searchable:
+        nearby = await nearest_node_to(session, feature.campus_id, fields["geometry"], 120.0)
+        if nearby is not None:
+            feature.access_node_id = nearby.id
 
     if feature.is_searchable and not feature.name:
         raise HTTPException(status_code=422, detail="A searchable feature needs a name")

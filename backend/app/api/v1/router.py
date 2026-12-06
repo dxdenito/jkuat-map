@@ -14,6 +14,7 @@ from app.api.v1 import (
     network,
     nodes,
     notifications,
+    placement,
     public,
     settings,
 )
@@ -33,3 +34,4 @@ api_router.include_router(features.router)
 api_router.include_router(network.router)
 api_router.include_router(map.router)
 api_router.include_router(public.router)
+api_router.include_router(placement.router)

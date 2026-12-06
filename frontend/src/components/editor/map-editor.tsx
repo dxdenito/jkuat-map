@@ -7,8 +7,12 @@ import { DrawLayer, type DrawPointState } from "@/components/editor/draw-layer";
 import { EdgeOverlay } from "@/components/editor/edge-overlay";
 import { EdgePanel } from "@/components/editor/edge-panel";
 import { EditOverlay } from "@/components/editor/edit-overlay";
+import { FeaturePanel } from "@/components/editor/feature-panel";
+import { GatePanel } from "@/components/editor/gate-panel";
 import { Palette } from "@/components/editor/palette";
+import { PointOverlay } from "@/components/editor/point-overlay";
 import { PropertiesPanel } from "@/components/editor/properties-panel";
+import { ReferenceControls } from "@/components/editor/reference-controls";
 import { MapControls } from "@/components/map/controls";
 import { MapCanvas } from "@/components/map/map-canvas";
 import { Spinner, cx } from "@/components/ui";
@@ -24,12 +28,16 @@ import {
   snapValue,
   type Frame,
 } from "@/lib/editor/geometry";
+import { pickAreaFeature, pickPointFeature } from "@/lib/editor/hit-test";
+import { ringFromUnit, type Preset } from "@/lib/editor/presets";
 import { pickEdge, snapTo, type Snap } from "@/lib/editor/snapping";
-import { buildRing, type Template } from "@/lib/editor/templates";
 import type {
   AdminBuilding,
+  AdminCampus,
   AdminEdge,
+  AdminFeature,
   DrawResult,
+  EntranceResult,
   NetworkPayload,
   PublishResult,
   Tool,
@@ -37,7 +45,8 @@ import type {
 import { parseGeoref } from "@/lib/map/geo";
 import { DEFAULT_LAYERS, type LayerKey, type LayerState } from "@/lib/map/layers";
 import { prepareMap } from "@/lib/map/prepare";
-import type { Pt, Snapshot, SnapshotBuilding, SnapshotEdge } from "@/lib/map/types";
+import { COLORS, RECREATION } from "@/lib/map/style";
+import type { Pt, Snapshot, SnapshotBuilding, SnapshotEdge, SnapshotFeature } from "@/lib/map/types";
 import { useViewport } from "@/lib/map/viewport";
 import "@/components/map/map.css";
 
@@ -50,6 +59,21 @@ type Status =
 type Toast = { tone: "error" | "info"; text: string; lines?: string[] } | null;
 
 type Hover = { point: Pt; snap: Snap } | null;
+
+type Selection = { kind: "building" | "feature" | "edge" | "gate"; id: number } | null;
+
+const AREA_LOOK: Record<string, { fill: string; stroke: string }> = {
+  garden: { fill: COLORS.garden, stroke: COLORS.gardenEdge },
+  water: { fill: COLORS.water, stroke: COLORS.waterEdge },
+  parking: { fill: COLORS.parking, stroke: COLORS.parkingEdge },
+  sports: RECREATION.sports,
+  playground: RECREATION.playground,
+  swimming_pool: RECREATION.swimming_pool,
+};
+
+function polygonOf(feature: SnapshotFeature | undefined): Pt[] | null {
+  return feature && feature.geometry.type === "Polygon" ? feature.geometry.coordinates[0] : null;
+}
 
 function mergeBuilding(previous: SnapshotBuilding, out: AdminBuilding): SnapshotBuilding {
   return {
@@ -98,6 +122,21 @@ function toSnapshotEdge(out: AdminEdge): SnapshotEdge {
   };
 }
 
+function toSnapshotFeature(out: AdminFeature): SnapshotFeature {
+  return {
+    id: out.id,
+    layer: out.layer,
+    name: out.name,
+    aliases: out.aliases,
+    category_id: out.category_id,
+    geometry: out.geometry,
+    access_node_id: out.access_node_id,
+    style: out.style,
+    properties: out.properties,
+    searchable: out.is_searchable,
+  };
+}
+
 function nextCode(buildings: SnapshotBuilding[], attempt: number): string {
   let highest = 0;
   for (const building of buildings) {
@@ -112,12 +151,12 @@ export function MapEditor() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [layers, setLayers] = useState<LayerState>(DEFAULT_LAYERS);
   const [tool, setTool] = useState<Tool>("select");
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [selectedEdgeId, setSelectedEdgeId] = useState<number | null>(null);
+  const [selection, setSelection] = useState<Selection>(null);
   const [draft, setDraft] = useState<Pt[] | null>(null);
   const [frame, setFrame] = useState<Frame | null>(null);
   const [mode, setMode] = useState<"transform" | "reshape">("transform");
-  const [armed, setArmed] = useState<Template | null>(null);
+  const [armed, setArmed] = useState<Preset | null>(null);
+  const [placingEntrance, setPlacingEntrance] = useState(false);
   const [drawing, setDrawing] = useState<DrawPointState[]>([]);
   const [hover, setHover] = useState<Hover>(null);
   const [revision, setRevision] = useState(0);
@@ -125,6 +164,11 @@ export function MapEditor() {
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const [toast, setToast] = useState<Toast>(null);
   const [publishing, setPublishing] = useState<"idle" | "confirm" | "busy">("idle");
+  const [campus, setCampus] = useState<AdminCampus | null>(null);
+  const [refVisible, setRefVisible] = useState(true);
+  const [refOpacity, setRefOpacity] = useState(0.5);
+  const [refBusy, setRefBusy] = useState(false);
+  const [refMessage, setRefMessage] = useState<string | null>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -133,7 +177,7 @@ export function MapEditor() {
     () => undefined,
   );
   const snapshotRef = useRef<Snapshot | null>(null);
-  const selectedRef = useRef<number | null>(null);
+  const selectionRef = useRef<Selection>(null);
   const snapRef = useRef(true);
   const toolRef = useRef<Tool>("select");
   const drawingRef = useRef<DrawPointState[]>([]);
@@ -142,11 +186,13 @@ export function MapEditor() {
 
   useEffect(() => {
     snapshotRef.current = snapshot;
-    selectedRef.current = selectedId;
+    selectionRef.current = selection;
     snapRef.current = snap;
     toolRef.current = tool;
     drawingRef.current = drawing;
   });
+
+  const campusId = snapshot?.campus.id ?? null;
 
   useEffect(() => {
     let active = true;
@@ -163,6 +209,19 @@ export function MapEditor() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (campusId === null) return;
+    let active = true;
+    api<AdminCampus[]>("/campuses")
+      .then((list) => {
+        if (active) setCampus(list.find((item) => item.id === campusId) ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [campusId]);
 
   useEffect(() => {
     if (publishing !== "confirm") return;
@@ -203,6 +262,28 @@ export function MapEditor() {
     setToast({ tone: "error", text: message });
   }, []);
 
+  const mutate = useCallback(
+    (
+      task: () => Promise<void>,
+      fallback: string,
+      handlersAfter?: { onError?: () => void; onDone?: () => void },
+    ) => {
+      enqueue(async () => {
+        setStatus({ kind: "saving" });
+        try {
+          await task();
+          setStatus({ kind: "saved" });
+        } catch (error) {
+          failure(error, fallback);
+          handlersAfter?.onError?.();
+        } finally {
+          handlersAfter?.onDone?.();
+        }
+      });
+    },
+    [enqueue, failure],
+  );
+
   const applyNetwork = useCallback((payload: NetworkPayload) => {
     setSnapshot((previous) =>
       previous ? { ...previous, nodes: payload.nodes, edges: payload.edges } : previous,
@@ -210,28 +291,40 @@ export function MapEditor() {
     setRevision((value) => value + 1);
   }, []);
 
-  const clearSelection = useCallback(() => {
-    setSelectedId(null);
-    setSelectedEdgeId(null);
-    setDraft(null);
-    setFrame(null);
+  const refreshFrame = useCallback(() => {
+    const current = selectionRef.current;
+    const data = snapshotRef.current;
+    if (!current || !data) {
+      setFrame(null);
+      return;
+    }
+    if (current.kind === "building") {
+      const building = data.buildings.find((item) => item.id === current.id);
+      setFrame(building ? deriveFrame(openRing(building.footprint.coordinates[0])) : null);
+    } else if (current.kind === "feature") {
+      const ring = polygonOf(data.features.find((item) => item.id === current.id));
+      setFrame(ring ? deriveFrame(openRing(ring)) : null);
+    } else {
+      setFrame(null);
+    }
   }, []);
 
-  const selectBuilding = useCallback((id: number | null) => {
-    setSelectedEdgeId(null);
-    setSelectedId(id);
+  const select = useCallback((next: Selection) => {
+    selectionRef.current = next;
+    setSelection(next);
     setDraft(null);
     setMode("transform");
-    const building =
-      id === null ? undefined : snapshotRef.current?.buildings.find((item) => item.id === id);
-    setFrame(building ? deriveFrame(openRing(building.footprint.coordinates[0])) : null);
-  }, []);
-
-  const selectEdge = useCallback((id: number) => {
-    setSelectedId(null);
-    setDraft(null);
-    setFrame(null);
-    setSelectedEdgeId(id);
+    setPlacingEntrance(false);
+    const data = snapshotRef.current;
+    if (next?.kind === "building") {
+      const building = data?.buildings.find((item) => item.id === next.id);
+      setFrame(building ? deriveFrame(openRing(building.footprint.coordinates[0])) : null);
+    } else if (next?.kind === "feature") {
+      const ring = polygonOf(data?.features.find((item) => item.id === next.id));
+      setFrame(ring ? deriveFrame(openRing(ring)) : null);
+    } else {
+      setFrame(null);
+    }
   }, []);
 
   const changeTool = useCallback(
@@ -240,21 +333,15 @@ export function MapEditor() {
       setArmed(null);
       setDrawing([]);
       setHover(null);
-      clearSelection();
+      select(null);
     },
-    [clearSelection],
+    [select],
   );
-
-  const resetFrame = useCallback((id: number) => {
-    const building = snapshotRef.current?.buildings.find((item) => item.id === id);
-    if (building) setFrame(deriveFrame(openRing(building.footprint.coordinates[0])));
-  }, []);
 
   const patchBuilding = useCallback(
     (id: number, fields: Record<string, unknown>, after?: (out: AdminBuilding) => void) => {
-      enqueue(async () => {
-        setStatus({ kind: "saving" });
-        try {
+      mutate(
+        async () => {
           const out = await api<AdminBuilding>(`/buildings/${id}`, { method: "PATCH", json: fields });
           setSnapshot((previous) =>
             previous
@@ -267,118 +354,292 @@ export function MapEditor() {
               : previous,
           );
           after?.(out);
-          setStatus({ kind: "saved" });
-        } catch (error) {
-          failure(error, "The change could not be saved");
-          resetFrame(id);
-        } finally {
-          setDraft(null);
-        }
-      });
+        },
+        "The change could not be saved",
+        { onError: refreshFrame, onDone: () => setDraft(null) },
+      );
     },
-    [enqueue, failure, resetFrame],
+    [mutate, refreshFrame],
+  );
+
+  const patchFeature = useCallback(
+    (id: number, fields: Record<string, unknown>, after?: (out: AdminFeature) => void) => {
+      mutate(
+        async () => {
+          const out = await api<AdminFeature>(`/features/${id}`, { method: "PATCH", json: fields });
+          const updated = toSnapshotFeature(out);
+          setSnapshot((previous) =>
+            previous
+              ? {
+                  ...previous,
+                  features: previous.features.map((item) => (item.id === id ? updated : item)),
+                }
+              : previous,
+          );
+          after?.(out);
+        },
+        "The change could not be saved",
+        { onError: refreshFrame, onDone: () => setDraft(null) },
+      );
+    },
+    [mutate, refreshFrame],
   );
 
   const commitRing = useCallback(
     (ring: Pt[], nextFrame: Frame | null) => {
-      const id = selectedRef.current;
-      const current = snapshotRef.current;
-      if (id === null || !current) return;
-      if (!isInside(ring, current.campus.width, current.campus.height)) {
+      const current = selectionRef.current;
+      const data = snapshotRef.current;
+      if (!current || !data || (current.kind !== "building" && current.kind !== "feature")) return;
+      if (!isInside(ring, data.campus.width, data.campus.height)) {
         setDraft(null);
-        resetFrame(id);
-        setToast({ tone: "error", text: "Buildings must stay inside the map area." });
+        refreshFrame();
+        setToast({ tone: "error", text: "Items must stay inside the map area." });
         return;
       }
       const rounded = ring.map(([x, y]) => [round2(x), round2(y)]);
-      patchBuilding(id, { footprint: { type: "Polygon", coordinates: [rounded] } }, (out) => {
-        setFrame(nextFrame ?? deriveFrame(openRing(out.footprint.coordinates[0])));
-      });
+      const polygon = { type: "Polygon", coordinates: [rounded] };
+      if (current.kind === "building") {
+        patchBuilding(current.id, { footprint: polygon }, (out) => {
+          setFrame(nextFrame ?? deriveFrame(openRing(out.footprint.coordinates[0])));
+        });
+      } else {
+        patchFeature(current.id, { geometry: polygon }, (out) => {
+          const fresh = out.geometry.type === "Polygon" ? out.geometry.coordinates[0] : null;
+          setFrame(nextFrame ?? (fresh ? deriveFrame(openRing(fresh)) : null));
+        });
+      }
     },
-    [patchBuilding, resetFrame],
+    [patchBuilding, patchFeature, refreshFrame],
+  );
+
+  const placeBuilding = useCallback(
+    (preset: Extract<Preset, { kind: "building" }>, point: Pt) => {
+      const data = snapshotRef.current;
+      if (!data) return;
+      const scale = parseGeoref(data.campus.georef).metersPerUnit;
+      const center: Pt = [snapValue(point[0], snapRef.current), snapValue(point[1], snapRef.current)];
+      const ring = fitInside(
+        ringFromUnit(preset.unit, preset.meters, center, scale),
+        data.campus.width,
+        data.campus.height,
+      );
+      const categoryId =
+        data.categories.find((item) => item.scope === "building" && item.slug === "other")?.id ??
+        null;
+
+      mutate(async () => {
+        let out: AdminBuilding | null = null;
+        for (let attempt = 0; attempt < 3 && out === null; attempt++) {
+          try {
+            out = await api<AdminBuilding>("/buildings", {
+              method: "POST",
+              json: {
+                code: nextCode(snapshotRef.current?.buildings ?? [], attempt),
+                name: "New building",
+                category_id: categoryId,
+                footprint: {
+                  type: "Polygon",
+                  coordinates: [ring.map(([x, y]) => [round2(x), round2(y)])],
+                },
+              },
+            });
+          } catch (error) {
+            if (!(error instanceof ApiError && error.status === 409)) throw error;
+          }
+        }
+        if (out === null) throw new ApiError(409, "A free building code could not be found");
+        const added = newBuilding(out);
+        setSnapshot((previous) =>
+          previous ? { ...previous, buildings: [...previous.buildings, added] } : previous,
+        );
+        selectionRef.current = { kind: "building", id: out.id };
+        setSelection({ kind: "building", id: out.id });
+        setFrame(deriveFrame(openRing(out.footprint.coordinates[0])));
+        setMode("transform");
+      }, "The building could not be added");
+    },
+    [mutate],
+  );
+
+  const createFeature = useCallback(
+    (body: Record<string, unknown>, keepArmed: boolean) => {
+      mutate(async () => {
+        const out = await api<AdminFeature>("/features", { method: "POST", json: body });
+        const added = toSnapshotFeature(out);
+        setSnapshot((previous) =>
+          previous ? { ...previous, features: [...previous.features, added] } : previous,
+        );
+        if (!keepArmed) {
+          const next: Selection = { kind: "feature", id: out.id };
+          selectionRef.current = next;
+          setSelection(next);
+          const ring = out.geometry.type === "Polygon" ? out.geometry.coordinates[0] : null;
+          setFrame(ring ? deriveFrame(openRing(ring)) : null);
+          setMode("transform");
+        }
+      }, "The item could not be added");
+    },
+    [mutate],
+  );
+
+  const placeArea = useCallback(
+    (preset: Extract<Preset, { kind: "area" }>, point: Pt) => {
+      const data = snapshotRef.current;
+      if (!data) return;
+      const scale = parseGeoref(data.campus.georef).metersPerUnit;
+      const center: Pt = [snapValue(point[0], snapRef.current), snapValue(point[1], snapRef.current)];
+      const ring = fitInside(
+        ringFromUnit(preset.unit, preset.meters, center, scale),
+        data.campus.width,
+        data.campus.height,
+      );
+      createFeature(
+        {
+          layer: preset.layer,
+          name: preset.name,
+          is_searchable: preset.searchable,
+          geometry: {
+            type: "Polygon",
+            coordinates: [ring.map(([x, y]) => [round2(x), round2(y)])],
+          },
+        },
+        false,
+      );
+    },
+    [createFeature],
+  );
+
+  const placePoint = useCallback(
+    (preset: Extract<Preset, { kind: "point" }>, point: Pt) => {
+      const data = snapshotRef.current;
+      if (!data) return;
+      const x = Math.min(Math.max(snapValue(point[0], snapRef.current), 0), data.campus.width);
+      const y = Math.min(Math.max(snapValue(point[1], snapRef.current), 0), data.campus.height);
+      const tree = preset.layer === "tree";
+      createFeature(
+        {
+          layer: preset.layer,
+          name: preset.name,
+          is_searchable: preset.searchable,
+          style: tree ? { radius: [8, 10, 12][Math.floor(Math.random() * 3)] } : {},
+          geometry: { type: "Point", coordinates: [round2(x), round2(y)] },
+        },
+        tree,
+      );
+    },
+    [createFeature],
+  );
+
+  const placeGate = useCallback(
+    (point: Pt) => {
+      mutate(async () => {
+        const result = await api<NetworkPayload & { node_id: number }>("/network/gate", {
+          method: "POST",
+          json: { x: round2(point[0]), y: round2(point[1]) },
+        });
+        applyNetwork(result);
+        const next: Selection = { kind: "gate", id: result.node_id };
+        selectionRef.current = next;
+        setSelection(next);
+        setFrame(null);
+      }, "The gate could not be placed");
+    },
+    [mutate, applyNetwork],
   );
 
   const place = useCallback(
-    (template: Template, point: Pt) => {
-      const current = snapshotRef.current;
-      if (!current) return;
-      const scale = parseGeoref(current.campus.georef).metersPerUnit;
-      const center: Pt = [snapValue(point[0], snapRef.current), snapValue(point[1], snapRef.current)];
-      const ring = fitInside(
-        buildRing(template, center, scale),
-        current.campus.width,
-        current.campus.height,
-      );
-      const categoryId =
-        current.categories.find((item) => item.scope === "building" && item.slug === "other")?.id ??
-        null;
+    (preset: Preset, point: Pt) => {
+      if (preset.kind === "building") placeBuilding(preset, point);
+      else if (preset.kind === "area") placeArea(preset, point);
+      else if (preset.kind === "point") placePoint(preset, point);
+      else placeGate(point);
+    },
+    [placeBuilding, placeArea, placePoint, placeGate],
+  );
 
-      enqueue(async () => {
-        setStatus({ kind: "saving" });
-        try {
-          let out: AdminBuilding | null = null;
-          for (let attempt = 0; attempt < 3 && out === null; attempt++) {
-            try {
-              out = await api<AdminBuilding>("/buildings", {
-                method: "POST",
-                json: {
-                  code: nextCode(snapshotRef.current?.buildings ?? [], attempt),
-                  name: "New building",
-                  category_id: categoryId,
-                  footprint: {
-                    type: "Polygon",
-                    coordinates: [ring.map(([x, y]) => [round2(x), round2(y)])],
-                  },
-                },
-              });
-            } catch (error) {
-              if (!(error instanceof ApiError && error.status === 409)) throw error;
+  const removeSelected = useCallback(() => {
+    const current = selectionRef.current;
+    if (!current) return;
+    if (current.kind === "building") {
+      mutate(async () => {
+        await api(`/buildings/${current.id}`, { method: "DELETE" });
+        setSnapshot((previous) =>
+          previous
+            ? { ...previous, buildings: previous.buildings.filter((item) => item.id !== current.id) }
+            : previous,
+        );
+        select(null);
+      }, "The building could not be deleted");
+    } else if (current.kind === "feature") {
+      mutate(async () => {
+        await api(`/features/${current.id}`, { method: "DELETE" });
+        setSnapshot((previous) =>
+          previous
+            ? { ...previous, features: previous.features.filter((item) => item.id !== current.id) }
+            : previous,
+        );
+        select(null);
+      }, "The item could not be deleted");
+    }
+  }, [mutate, select]);
+
+  const placeEntrance = useCallback(
+    (world: Pt) => {
+      const current = selectionRef.current;
+      if (!current || current.kind !== "building") return;
+      setPlacingEntrance(false);
+      mutate(async () => {
+        const result = await api<EntranceResult>(`/buildings/${current.id}/entrance`, {
+          method: "POST",
+          json: { x: round2(world[0]), y: round2(world[1]) },
+        });
+        setSnapshot((previous) =>
+          previous
+            ? {
+                ...previous,
+                nodes: result.nodes,
+                edges: result.edges,
+                buildings: previous.buildings.map((item) =>
+                  item.id === current.id
+                    ? { ...item, entrance_node_id: result.entrance_node_id }
+                    : item,
+                ),
+              }
+            : previous,
+        );
+        setRevision((value) => value + 1);
+      }, "The entrance could not be placed");
+    },
+    [mutate],
+  );
+
+  const removeEntrance = useCallback(() => {
+    const current = selectionRef.current;
+    if (!current || current.kind !== "building") return;
+    mutate(async () => {
+      const result = await api<EntranceResult>(`/buildings/${current.id}/entrance`, {
+        method: "DELETE",
+      });
+      setSnapshot((previous) =>
+        previous
+          ? {
+              ...previous,
+              nodes: result.nodes,
+              edges: result.edges,
+              buildings: previous.buildings.map((item) =>
+                item.id === current.id ? { ...item, entrance_node_id: null } : item,
+              ),
             }
-          }
-          if (out === null) throw new ApiError(409, "A free building code could not be found");
-          const added = newBuilding(out);
-          setSnapshot((previous) =>
-            previous ? { ...previous, buildings: [...previous.buildings, added] } : previous,
-          );
-          setSelectedEdgeId(null);
-          setSelectedId(out.id);
-          setFrame(deriveFrame(openRing(out.footprint.coordinates[0])));
-          setMode("transform");
-          setStatus({ kind: "saved" });
-        } catch (error) {
-          failure(error, "The building could not be added");
-        }
-      });
-    },
-    [enqueue, failure],
-  );
-
-  const removeBuilding = useCallback(
-    (id: number) => {
-      enqueue(async () => {
-        setStatus({ kind: "saving" });
-        try {
-          await api(`/buildings/${id}`, { method: "DELETE" });
-          setSnapshot((previous) =>
-            previous
-              ? { ...previous, buildings: previous.buildings.filter((item) => item.id !== id) }
-              : previous,
-          );
-          clearSelection();
-          setStatus({ kind: "saved" });
-        } catch (error) {
-          failure(error, "The building could not be deleted");
-        }
-      });
-    },
-    [enqueue, failure, clearSelection],
-  );
+          : previous,
+      );
+      setRevision((value) => value + 1);
+    }, "The entrance could not be removed");
+  }, [mutate]);
 
   const patchEdge = useCallback(
     (id: number, fields: Record<string, unknown>) => {
-      enqueue(async () => {
-        setStatus({ kind: "saving" });
-        try {
+      mutate(
+        async () => {
           const out = await api<AdminEdge>(`/edges/${id}`, { method: "PATCH", json: fields });
           setSnapshot((previous) =>
             previous
@@ -388,33 +649,28 @@ export function MapEditor() {
                 }
               : previous,
           );
-          setStatus({ kind: "saved" });
-        } catch (error) {
-          failure(error, "The change could not be saved");
-        } finally {
-          setRevision((value) => value + 1);
-        }
-      });
+        },
+        "The change could not be saved",
+        { onDone: () => setRevision((value) => value + 1) },
+      );
     },
-    [enqueue, failure],
+    [mutate],
   );
 
   const runNetwork = useCallback(
     (task: () => Promise<NetworkPayload>, fallback: string) => {
-      enqueue(async () => {
-        setStatus({ kind: "saving" });
-        try {
+      mutate(
+        async () => {
           applyNetwork(await task());
-          setStatus({ kind: "saved" });
-        } catch (error) {
-          failure(error, fallback);
-          setRevision((value) => value + 1);
-        } finally {
-          setHover(null);
-        }
-      });
+        },
+        fallback,
+        {
+          onError: () => setRevision((value) => value + 1),
+          onDone: () => setHover(null),
+        },
+      );
     },
-    [enqueue, applyNetwork, failure],
+    [mutate, applyNetwork],
   );
 
   const commitEdgePath = useCallback(
@@ -453,15 +709,25 @@ export function MapEditor() {
     [runNetwork],
   );
 
+  const patchNode = useCallback(
+    (nodeId: number, fields: Record<string, unknown>) => {
+      runNetwork(async () => {
+        await api(`/nodes/${nodeId}`, { method: "PATCH", json: fields });
+        return api<NetworkPayload>("/network");
+      }, "The gate could not be updated");
+    },
+    [runNetwork],
+  );
+
   const deleteEdge = useCallback(
     (id: number) => {
-      setSelectedEdgeId(null);
+      select(null);
       runNetwork(async () => {
         await api(`/edges/${id}`, { method: "DELETE" });
         return api<NetworkPayload>("/network/prune", { method: "POST" });
       }, "The segment could not be deleted");
     },
-    [runNetwork],
+    [runNetwork, select],
   );
 
   const reverseEdge = useCallback(
@@ -482,39 +748,36 @@ export function MapEditor() {
       setHover(null);
       return;
     }
-    enqueue(async () => {
-      setStatus({ kind: "saving" });
-      try {
-        const result = await api<DrawResult>("/network/draw", {
-          method: "POST",
-          json: {
-            kind,
-            points: points.map((point) => ({
-              x: round2(point.x),
-              y: round2(point.y),
-              snap: point.snap,
-            })),
-          },
-        });
-        applyNetwork(result);
-        setDrawing([]);
-        setHover(null);
-        setTool("select");
-        setSelectedId(null);
-        setSelectedEdgeId(result.created.edges[0] ?? null);
-        setStatus({ kind: "saved" });
-      } catch (error) {
-        failure(error, "The road could not be saved");
-      }
-    });
-  }, [enqueue, applyNetwork, failure]);
+    mutate(async () => {
+      const result = await api<DrawResult>("/network/draw", {
+        method: "POST",
+        json: {
+          kind,
+          points: points.map((point) => ({
+            x: round2(point.x),
+            y: round2(point.y),
+            snap: point.snap,
+          })),
+        },
+      });
+      applyNetwork(result);
+      setDrawing([]);
+      setHover(null);
+      setTool("select");
+      const first = result.created.edges[0];
+      const next: Selection = first ? { kind: "edge", id: first } : null;
+      selectionRef.current = next;
+      setSelection(next);
+      setFrame(null);
+    }, "The road could not be saved");
+  }, [mutate, applyNetwork]);
 
   const addDrawPoint = useCallback(
     (world: Pt) => {
-      const current = snapshotRef.current;
-      if (!current) return;
+      const data = snapshotRef.current;
+      if (!data) return;
       const scale = currentScale();
-      const hit = snapTo(world, current.nodes, current.edges, 14 / scale);
+      const hit = snapTo(world, data.nodes, data.edges, 14 / scale);
       const point: Pt = hit
         ? hit.point
         : [snapValue(world[0], snapRef.current), snapValue(world[1], snapRef.current)];
@@ -538,19 +801,68 @@ export function MapEditor() {
 
   const findSnap = useCallback(
     (point: Pt, ignoreNodeId: number): Snap => {
-      const current = snapshotRef.current;
-      if (!current) return null;
-      return snapTo(point, current.nodes, current.edges, 14 / currentScale(), ignoreNodeId);
+      const data = snapshotRef.current;
+      if (!data) return null;
+      return snapTo(point, data.nodes, data.edges, 14 / currentScale(), ignoreNodeId);
     },
     [currentScale],
   );
+
+  const uploadReference = useCallback(
+    async (file: File, resizeMap: boolean) => {
+      if (campusId === null) return;
+      setRefBusy(true);
+      setRefMessage(null);
+      const form = new FormData();
+      form.append("file", file);
+      form.append("resize_map", String(resizeMap));
+      try {
+        const res = await fetch(`/api/v1/campuses/${campusId}/underlay`, {
+          method: "POST",
+          body: form,
+        });
+        const body = (await res.json().catch(() => null)) as
+          | (AdminCampus & { detail?: unknown })
+          | null;
+        if (!res.ok) {
+          throw new ApiError(
+            res.status,
+            typeof body?.detail === "string" ? body.detail : "The image could not be uploaded",
+          );
+        }
+        setCampus(body as AdminCampus);
+        if (resizeMap) setSnapshot(await api<Snapshot>("/map/working"));
+      } catch (error) {
+        setRefMessage(error instanceof ApiError ? error.message : "The image could not be uploaded");
+      } finally {
+        setRefBusy(false);
+      }
+    },
+    [campusId],
+  );
+
+  const removeReference = useCallback(async () => {
+    if (campusId === null) return;
+    setRefBusy(true);
+    try {
+      setCampus(await api<AdminCampus>(`/campuses/${campusId}/underlay`, { method: "DELETE" }));
+    } catch (error) {
+      setRefMessage(error instanceof ApiError ? error.message : "The image could not be removed");
+    } finally {
+      setRefBusy(false);
+    }
+  }, [campusId]);
 
   useEffect(() => {
     tapRef.current = (element, client) => {
       const world = toWorld(client.x, client.y);
       if (armed) {
         place(armed, world);
-        setArmed(null);
+        if (armed.id !== "tree") setArmed(null);
+        return;
+      }
+      if (placingEntrance) {
+        placeEntrance(world);
         return;
       }
       if (tool !== "select") {
@@ -559,13 +871,28 @@ export function MapEditor() {
       }
       const key = element?.closest("[data-target]")?.getAttribute("data-target");
       if (key?.startsWith("building:")) {
-        selectBuilding(Number(key.slice("building:".length)));
+        select({ kind: "building", id: Number(key.slice("building:".length)) });
         return;
       }
-      const current = snapshotRef.current;
-      const edge = current ? pickEdge(world, current.edges, 12 / currentScale()) : null;
-      if (edge) selectEdge(edge.edge.id);
-      else clearSelection();
+      if (key?.startsWith("gate:")) {
+        select({ kind: "gate", id: Number(key.slice("gate:".length)) });
+        return;
+      }
+      const data = snapshotRef.current;
+      if (!data) return;
+      const scale = currentScale();
+      const pointHit = pickPointFeature(world, data.features, 12 / scale);
+      if (pointHit) {
+        select({ kind: "feature", id: pointHit.id });
+        return;
+      }
+      const edgeHit = pickEdge(world, data.edges, 12 / scale);
+      if (edgeHit) {
+        select({ kind: "edge", id: edgeHit.edge.id });
+        return;
+      }
+      const areaHit = pickAreaFeature(world, data.features);
+      select(areaHit ? { kind: "feature", id: areaHit.id } : null);
     };
   });
 
@@ -575,30 +902,32 @@ export function MapEditor() {
       setArmed(null);
       setDrawing([]);
       setHover(null);
-      clearSelection();
+      setPlacingEntrance(false);
+      select(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [clearSelection]);
+  }, [select]);
 
   const onDrop = useCallback(
-    (template: Template, clientX: number, clientY: number) => {
+    (preset: Preset, clientX: number, clientY: number) => {
       const rect = containerRef.current?.getBoundingClientRect();
       if (!rect) return;
       const inside =
         clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
       if (inside) {
         setTool("select");
-        place(template, toWorld(clientX, clientY));
+        place(preset, toWorld(clientX, clientY));
       }
     },
     [place, toWorld],
   );
 
-  const onArm = useCallback((template: Template | null) => {
+  const onArm = useCallback((preset: Preset | null) => {
     setTool("select");
     setDrawing([]);
-    setArmed(template);
+    setPlacingEntrance(false);
+    setArmed(preset);
   }, []);
 
   const publish = useCallback(async () => {
@@ -637,14 +966,37 @@ export function MapEditor() {
     );
   }
 
-  const selected =
-    selectedId === null ? undefined : snapshot.buildings.find((item) => item.id === selectedId);
-  const selectedEdge =
-    selectedEdgeId === null ? undefined : snapshot.edges.find((item) => item.id === selectedEdgeId);
-  const ring = draft ?? selected?.footprint.coordinates[0];
-  const look = selectedId === null ? undefined : styles.get(selectedId);
-  const editingBuilding = Boolean(selected && frame && ring);
+  const building =
+    selection?.kind === "building"
+      ? snapshot.buildings.find((item) => item.id === selection.id)
+      : undefined;
+  const feature =
+    selection?.kind === "feature"
+      ? snapshot.features.find((item) => item.id === selection.id)
+      : undefined;
+  const edge =
+    selection?.kind === "edge" ? snapshot.edges.find((item) => item.id === selection.id) : undefined;
+  const gate =
+    selection?.kind === "gate" ? snapshot.nodes.find((item) => item.id === selection.id) : undefined;
+
+  const areaRing = polygonOf(feature);
+  const pointCoords = feature && feature.geometry.type === "Point" ? feature.geometry.coordinates : null;
+  const ring = draft ?? building?.footprint.coordinates[0] ?? areaRing ?? undefined;
+  const look = building
+    ? styles.get(building.id)
+    : feature
+      ? (AREA_LOOK[feature.layer] ?? { fill: COLORS.garden, stroke: COLORS.gardenEdge })
+      : undefined;
+  const polygonEditing = Boolean(ring && frame && (building || areaRing));
   const drawingTool = tool !== "select";
+  const entranceNode = building
+    ? snapshot.nodes.find((node) => node.id === building.entrance_node_id)
+    : undefined;
+  const anyPanel = polygonEditing || Boolean(edge) || Boolean(gate) || Boolean(pointCoords);
+  const underlayUrl =
+    campus?.underlay_path && campusId !== null
+      ? `/api/v1/campuses/${campusId}/underlay?v=${encodeURIComponent(campus.updated_at)}`
+      : null;
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#eaf6ee]">
@@ -652,7 +1004,9 @@ export function MapEditor() {
         ref={containerRef}
         className={cx(
           "absolute inset-0 touch-none",
-          armed || drawingTool ? "cursor-crosshair" : "cursor-grab active:cursor-grabbing",
+          armed || drawingTool || placingEntrance
+            ? "cursor-crosshair"
+            : "cursor-grab active:cursor-grabbing",
         )}
         {...handlers}
         onPointerMove={(event) => {
@@ -662,10 +1016,10 @@ export function MapEditor() {
           const clientY = event.clientY;
           cancelAnimationFrame(hoverFrame.current);
           hoverFrame.current = requestAnimationFrame(() => {
-            const current = snapshotRef.current;
-            if (!current) return;
+            const data = snapshotRef.current;
+            if (!data) return;
             const world = toWorld(clientX, clientY);
-            const hit = snapTo(world, current.nodes, current.edges, 14 / currentScale());
+            const hit = snapTo(world, data.nodes, data.edges, 14 / currentScale());
             setHover({
               point: hit
                 ? hit.point
@@ -680,15 +1034,29 @@ export function MapEditor() {
           layers={layers}
           svgRef={svgRef}
           worldRef={worldRef}
-          hiddenId={selectedId}
+          hiddenId={building?.id ?? null}
+          hiddenFeatureId={areaRing ? (feature?.id ?? null) : null}
         >
-          {selected && frame && ring && (
+          {underlayUrl && refVisible && (
+            <image
+              href={underlayUrl}
+              x={0}
+              y={0}
+              width={snapshot.campus.width}
+              height={snapshot.campus.height}
+              preserveAspectRatio="none"
+              opacity={refOpacity}
+              pointerEvents="none"
+            />
+          )}
+
+          {polygonEditing && ring && frame && look && (
             <EditOverlay
               ring={ring}
               frame={frame}
               mode={mode}
-              fill={look?.fill ?? "#f0f0f0"}
-              stroke={look?.stroke ?? "#9a9a9a"}
+              fill={look.fill}
+              stroke={look.stroke}
               snap={snap}
               toWorld={toWorld}
               onDraft={(nextRing, nextFrame) => {
@@ -698,23 +1066,54 @@ export function MapEditor() {
               onCommit={commitRing}
               onCancel={() => {
                 setDraft(null);
-                if (selectedId !== null) resetFrame(selectedId);
+                refreshFrame();
               }}
             />
           )}
-          {selectedEdge && tool === "select" && (
+
+          {building && entranceNode && (
+            <g
+              transform={`translate(${entranceNode.point.coordinates[0]} ${entranceNode.point.coordinates[1]})`}
+              pointerEvents="none"
+            >
+              <g className="pin-scale">
+                <circle r={11} fill="#ffffff" stroke={COLORS.accent} strokeWidth={4} />
+                <circle r={4} fill={COLORS.accent} />
+              </g>
+            </g>
+          )}
+
+          {feature && pointCoords && (
+            <PointOverlay
+              key={`${feature.id}:${revision}:${pointCoords[0]}:${pointCoords[1]}`}
+              point={pointCoords}
+              snap={snap}
+              toWorld={toWorld}
+              onCommit={(point) =>
+                patchFeature(feature.id, {
+                  geometry: {
+                    type: "Point",
+                    coordinates: [round2(point[0]), round2(point[1])],
+                  },
+                })
+              }
+            />
+          )}
+
+          {edge && tool === "select" && (
             <EdgeOverlay
-              key={`${selectedEdge.id}:${revision}`}
-              edge={selectedEdge}
+              key={`${edge.id}:${revision}`}
+              edge={edge}
               snap={snap}
               toWorld={toWorld}
               findSnap={findSnap}
               onHover={(hit) => setHover(hit ? { point: hit.point, snap: hit } : null)}
-              onPath={(points) => commitEdgePath(selectedEdge.id, points)}
+              onPath={(points) => commitEdgePath(edge.id, points)}
               onMoveNode={moveNode}
               onConnectNode={connectNode}
             />
           )}
+
           <DrawLayer
             drawing={drawing}
             hover={hover}
@@ -747,6 +1146,17 @@ export function MapEditor() {
         </div>
 
         <div className="pointer-events-auto flex items-center gap-2">
+          <ReferenceControls
+            hasImage={Boolean(campus?.underlay_path)}
+            visible={refVisible}
+            opacity={refOpacity}
+            busy={refBusy}
+            message={refMessage}
+            onVisible={setRefVisible}
+            onOpacity={setRefOpacity}
+            onUpload={uploadReference}
+            onRemove={removeReference}
+          />
           <button
             type="button"
             onClick={() => setSnap((value) => !value)}
@@ -789,23 +1199,23 @@ export function MapEditor() {
       <Palette
         tool={tool}
         armedId={armed?.id ?? null}
-        hiddenOnMobile={editingBuilding || Boolean(selectedEdge)}
+        hiddenOnMobile={anyPanel}
         onTool={changeTool}
         onArm={onArm}
         onDrop={onDrop}
       />
 
-      {selected && frame && ring && (
+      {building && frame && ring && (
         <PropertiesPanel
-          key={selected.id}
-          building={selected}
+          key={building.id}
+          building={building}
           ring={ring}
           frame={frame}
           categories={snapshot.categories}
           georef={georef}
           mode={mode}
           onMode={setMode}
-          onMeta={(fields) => patchBuilding(selected.id, fields)}
+          onMeta={(fields) => patchBuilding(building.id, fields)}
           onFrame={(next) => {
             const moved = closeRing(reframe(openRing(ring), frame, next));
             commitRing(moved, next);
@@ -818,20 +1228,55 @@ export function MapEditor() {
             const points = openRing(ring).filter((_, i) => i !== index);
             if (points.length >= 3) commitRing(closeRing(points), null);
           }}
-          onDelete={() => removeBuilding(selected.id)}
-          onClose={() => selectBuilding(null)}
+          entranceSet={building.entrance_node_id !== null}
+          placingEntrance={placingEntrance}
+          onPlaceEntrance={() => setPlacingEntrance((value) => !value)}
+          onRemoveEntrance={removeEntrance}
+          onDelete={removeSelected}
+          onClose={() => select(null)}
         />
       )}
 
-      {selectedEdge && tool === "select" && (
-        <EdgePanel
-          key={selectedEdge.id}
-          edge={selectedEdge}
+      {feature && (
+        <FeaturePanel
+          key={feature.id}
+          feature={feature}
+          frame={areaRing ? frame : null}
           metersPerUnit={georef.metersPerUnit}
-          onChange={(fields) => patchEdge(selectedEdge.id, fields)}
-          onReverse={() => reverseEdge(selectedEdge.id)}
-          onDelete={() => deleteEdge(selectedEdge.id)}
-          onClose={clearSelection}
+          mode={mode}
+          onMode={setMode}
+          onMeta={(fields) => patchFeature(feature.id, fields)}
+          onFrame={(next) => {
+            if (!ring || !frame) return;
+            commitRing(closeRing(reframe(openRing(ring), frame, next)), next);
+          }}
+          onDelete={removeSelected}
+          onClose={() => select(null)}
+        />
+      )}
+
+      {gate && (
+        <GatePanel
+          key={gate.id}
+          node={gate}
+          onRename={(name) => patchNode(gate.id, { name })}
+          onRemove={() => {
+            patchNode(gate.id, { kind: "junction", name: null });
+            select(null);
+          }}
+          onClose={() => select(null)}
+        />
+      )}
+
+      {edge && tool === "select" && (
+        <EdgePanel
+          key={edge.id}
+          edge={edge}
+          metersPerUnit={georef.metersPerUnit}
+          onChange={(fields) => patchEdge(edge.id, fields)}
+          onReverse={() => reverseEdge(edge.id)}
+          onDelete={() => deleteEdge(edge.id)}
+          onClose={() => select(null)}
         />
       )}
 
@@ -846,7 +1291,10 @@ export function MapEditor() {
             <p className="text-sm font-medium">
               {tool === "road" ? "Drawing a road" : "Drawing a path"}
               {drawing.length > 0 && (
-                <span className="font-normal text-muted"> · {drawing.length} point{drawing.length === 1 ? "" : "s"}</span>
+                <span className="font-normal text-muted">
+                  {" "}
+                  · {drawing.length} point{drawing.length === 1 ? "" : "s"}
+                </span>
               )}
             </p>
             <p className="mt-0.5 text-xs text-muted">
@@ -886,14 +1334,20 @@ export function MapEditor() {
       </AnimatePresence>
 
       <AnimatePresence>
-        {armed && (
+        {(armed || placingEntrance) && (
           <motion.div
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
             className="absolute left-1/2 top-[4.75rem] z-30 -translate-x-1/2 rounded-full bg-ink px-4 py-2 text-sm text-surface shadow-lg"
           >
-            Tap the map to place the {armed.label.toLowerCase()}
+            {placingEntrance
+              ? "Tap the building edge where people walk in"
+              : armed?.id === "tree"
+                ? "Tap to plant trees. Press Escape when done"
+                : armed?.kind === "gate"
+                  ? "Tap on a road or path to place the gate"
+                  : `Tap the map to place the ${armed?.label.toLowerCase()}`}
           </motion.div>
         )}
         {toast && (

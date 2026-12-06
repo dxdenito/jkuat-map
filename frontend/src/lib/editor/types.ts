@@ -1,4 +1,5 @@
 import type { PointGeometry, PolygonGeometry } from "@/lib/map/types";
+import type { Geometry } from "@/lib/map/types";
 
 export type AdminBuilding = {
   id: number;
@@ -46,3 +47,36 @@ export type AdminEdge = {
   one_way: boolean;
   is_active: boolean;
 };
+
+
+
+export type AdminFeature = {
+  id: number;
+  campus_id: number;
+  category_id: number | null;
+  layer: string;
+  name: string;
+  description: string;
+  aliases: string[];
+  geometry: Geometry;
+  access_node_id: number | null;
+  style: Record<string, unknown>;
+  properties: Record<string, unknown>;
+  is_searchable: boolean;
+  is_active: boolean;
+};
+
+export type AdminCampus = {
+  id: number;
+  slug: string;
+  name: string;
+  map_width: number;
+  map_height: number;
+  georef: Record<string, unknown> | null;
+  underlay_path: string | null;
+  updated_at: string;
+  is_default: boolean;
+  is_active: boolean;
+};
+
+export type EntranceResult = NetworkPayload & { entrance_node_id: number | null };

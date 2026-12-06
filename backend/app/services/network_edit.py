@@ -2,7 +2,7 @@ import math
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, select, union, update
+from sqlalchemy import delete, func, or_, select, union, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.campus import Building, Campus
@@ -316,9 +316,158 @@ async def prune_nodes(session: AsyncSession, campus_id: int) -> int:
         delete(Node)
         .where(
             Node.campus_id == campus_id,
-            Node.kind.in_(["junction", "waypoint"]),
+            Node.kind.in_(["junction", "waypoint", "entrance"]),
             Node.id.not_in(select(used.c.node_id)),
         )
         .returning(Node.id)
     )
     return len(result.all())
+
+ENTRANCE_REACH = 250.0
+
+
+async def nearest_walkable_edge(
+    session: AsyncSession, campus_id: int, x: float, y: float, within: float
+) -> Edge | None:
+    point = geom_expr(point_json(x, y))
+    distance = func.ST_Distance(Edge.geom, point)
+    row = (
+        await session.execute(
+            select(Edge)
+            .where(
+                Edge.campus_id == campus_id,
+                Edge.deleted_at.is_(None),
+                Edge.is_active.is_(True),
+                Edge.pedestrian_ok.is_(True),
+                Edge.restricted.is_(False),
+                func.ST_DWithin(Edge.geom, point, within),
+            )
+            .order_by(distance)
+            .limit(1)
+        )
+    ).first()
+    return row[0] if row else None
+
+
+async def nearest_node_to(
+    session: AsyncSession, campus_id: int, geojson: dict[str, Any], within: float
+) -> Node | None:
+    shape = geom_expr(geojson)
+    distance = func.ST_Distance(Node.geom, shape)
+    row = (
+        await session.execute(
+            select(Node)
+            .where(
+                Node.campus_id == campus_id,
+                Node.is_active.is_(True),
+                func.ST_DWithin(Node.geom, shape, within),
+            )
+            .order_by(distance)
+            .limit(1)
+        )
+    ).first()
+    return row[0] if row else None
+
+
+async def clear_entrance_links(session: AsyncSession, node_id: int) -> None:
+    node = await session.get(Node, node_id)
+    if node is None or node.kind != "entrance":
+        return
+    shared = (
+        await session.execute(
+            select(func.count())
+            .select_from(Building)
+            .where(Building.entrance_node_id == node_id, Building.deleted_at.is_(None))
+        )
+    ).scalar_one()
+    if shared:
+        return
+    await session.execute(
+        update(Edge)
+        .where(
+            or_(Edge.from_node_id == node_id, Edge.to_node_id == node_id),
+            Edge.deleted_at.is_(None),
+        )
+        .values(deleted_at=func.now(), is_active=False)
+    )
+
+
+async def place_entrance(
+    session: AsyncSession, campus: Campus, building: Building, x: float, y: float, user_id: int
+) -> int:
+    tap = geom_expr(point_json(x, y))
+    boundary_point = func.ST_ClosestPoint(func.ST_Boundary(Building.footprint), tap)
+    bx, by = (
+        await session.execute(
+            select(func.ST_X(boundary_point), func.ST_Y(boundary_point)).where(
+                Building.id == building.id
+            )
+        )
+    ).one()
+    bx, by = float(bx), float(by)
+
+    edge = await nearest_walkable_edge(session, campus.id, bx, by, ENTRANCE_REACH)
+    if edge is None:
+        raise HTTPException(status_code=422, detail="There is no open road or path near this building")
+
+    on_edge = func.ST_ClosestPoint(Edge.geom, geom_expr(point_json(bx, by)))
+    ex, ey = (
+        await session.execute(select(func.ST_X(on_edge), func.ST_Y(on_edge)).where(Edge.id == edge.id))
+    ).one()
+    junction_id = await split_edge(session, edge, float(ex), float(ey), user_id)
+    jx, jy = await node_xy(session, junction_id)
+
+    previous = building.entrance_node_id
+    if math.hypot(bx - jx, by - jy) <= NODE_EPSILON:
+        entrance_id = junction_id
+    else:
+        node = Node(campus_id=campus.id, kind="entrance", geom=geom_expr(point_json(bx, by)))
+        session.add(node)
+        await session.flush()
+        line = {"type": "LineString", "coordinates": [[bx, by], [jx, jy]]}
+        session.add(
+            Edge(
+                campus_id=campus.id,
+                from_node_id=node.id,
+                to_node_id=junction_id,
+                kind="pathway",
+                geom=geom_expr(line),
+                length=func.ST_Length(geom_expr(line)),
+                created_by_id=user_id,
+                updated_by_id=user_id,
+            )
+        )
+        await session.flush()
+        entrance_id = node.id
+
+    building.entrance_node_id = entrance_id
+    building.updated_by_id = user_id
+    await session.flush()
+    if previous is not None and previous != entrance_id:
+        await clear_entrance_links(session, previous)
+    return entrance_id
+
+
+async def remove_entrance(session: AsyncSession, building: Building, user_id: int) -> None:
+    previous = building.entrance_node_id
+    building.entrance_node_id = None
+    building.updated_by_id = user_id
+    await session.flush()
+    if previous is not None:
+        await clear_entrance_links(session, previous)
+
+
+async def place_gate(
+    session: AsyncSession, campus: Campus, x: float, y: float, name: str, user_id: int
+) -> int:
+    if not (0 <= x <= campus.map_width and 0 <= y <= campus.map_height):
+        raise HTTPException(status_code=422, detail="That spot is outside the map area")
+    edge = await nearest_edge(session, campus.id, x, y, SNAP_DISTANCE * 2)
+    if edge is None:
+        raise HTTPException(status_code=422, detail="Tap on a road or path to place a gate")
+    node_id = await split_edge(session, edge, x, y, user_id)
+    node = await session.get(Node, node_id)
+    node.kind = "gate"
+    node.name = name
+    await session.flush()
+    return node_id

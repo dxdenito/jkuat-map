@@ -6,9 +6,19 @@ import type { LayerState } from "@/lib/map/layers";
 import type { PreparedMap } from "@/lib/map/prepare";
 import { COLORS, WIDTHS } from "@/lib/map/style";
 
-type StaticProps = { map: PreparedMap; layers: LayerState; hiddenId?: number | null };
+type StaticProps = {
+  map: PreparedMap;
+  layers: LayerState;
+  hiddenId?: number | null;
+  hiddenFeatureId?: number | null;
+};
 
-const StaticLayers = memo(function StaticLayers({ map, layers, hiddenId }: StaticProps) {
+const StaticLayers = memo(function StaticLayers({
+  map,
+  layers,
+  hiddenId,
+  hiddenFeatureId,
+}: StaticProps) {
   return (
     <>
       <path
@@ -21,63 +31,71 @@ const StaticLayers = memo(function StaticLayers({ map, layers, hiddenId }: Stati
 
       {layers.green && (
         <g strokeLinejoin="round">
-          {map.gardens.map((garden) => (
-            <path
-              key={garden.id}
-              d={garden.d}
-              fill={COLORS.garden}
-              stroke={COLORS.gardenEdge}
-              strokeWidth={2}
-            />
-          ))}
-          {map.waters.map((water) => (
-            <path
-              key={water.id}
-              d={water.d}
-              fill={COLORS.water}
-              stroke={COLORS.waterEdge}
-              strokeWidth={2.5}
-            />
-          ))}
+          {map.gardens
+            .filter((garden) => garden.id !== hiddenFeatureId)
+            .map((garden) => (
+              <path
+                key={garden.id}
+                d={garden.d}
+                fill={COLORS.garden}
+                stroke={COLORS.gardenEdge}
+                strokeWidth={2}
+              />
+            ))}
+          {map.waters
+            .filter((water) => water.id !== hiddenFeatureId)
+            .map((water) => (
+              <path
+                key={water.id}
+                d={water.d}
+                fill={COLORS.water}
+                stroke={COLORS.waterEdge}
+                strokeWidth={2.5}
+              />
+            ))}
         </g>
       )}
 
       {layers.recreation && (
         <g strokeLinejoin="round" strokeLinecap="round">
-          {map.recreation.map((item) => (
-            <g key={item.id} data-target={item.targetKey ?? undefined}>
-              <path d={item.d} fill={item.fill} stroke={item.stroke} strokeWidth={3} />
-              <path
-                d={item.lines}
-                fill="none"
-                stroke="#ffffff"
-                strokeOpacity={0.75}
-                strokeWidth={2}
-                pointerEvents="none"
-              />
-            </g>
-          ))}
+          {map.recreation
+            .filter((item) => item.id !== hiddenFeatureId)
+            .map((item) => (
+              <g key={item.id} data-target={item.targetKey ?? undefined}>
+                <path d={item.d} fill={item.fill} stroke={item.stroke} strokeWidth={3} />
+                <path
+                  d={item.lines}
+                  fill="none"
+                  stroke="#ffffff"
+                  strokeOpacity={0.75}
+                  strokeWidth={2}
+                  pointerEvents="none"
+                />
+              </g>
+            ))}
         </g>
       )}
 
       {layers.parking && (
         <g strokeLinejoin="round">
-          {map.parking.map((lot) => (
-            <g key={lot.id} data-target={lot.targetKey ?? undefined}>
-              <path d={lot.d} fill={COLORS.parking} stroke={COLORS.parkingEdge} strokeWidth={2.5} />
-              <text
-                x={lot.center[0]}
-                y={lot.center[1] + 9}
-                textAnchor="middle"
-                fontSize={26}
-                fontWeight={700}
-                fill={COLORS.parkingText}
-                pointerEvents="none"
-              >
-                P
-              </text>
-            </g>
-          ))}
+          {map.parking
+            .filter((lot) => lot.id !== hiddenFeatureId)
+            .map((lot) => (
+              <g key={lot.id} data-target={lot.targetKey ?? undefined}>
+                <path d={lot.d} fill={COLORS.parking} stroke={COLORS.parkingEdge} strokeWidth={2.5} />
+                <text
+                  x={lot.center[0]}
+                  y={lot.center[1] + 9}
+                  textAnchor="middle"
+                  fontSize={26}
+                  fontWeight={700}
+                  fill={COLORS.parkingText}
+                  pointerEvents="none"
+                >
+                  P
+                </text>
+              </g>
+            ))}
         </g>
       )}
 
@@ -160,10 +178,19 @@ type CanvasProps = {
   svgRef: RefObject<SVGSVGElement | null>;
   worldRef: RefObject<SVGGElement | null>;
   hiddenId?: number | null;
+  hiddenFeatureId?: number | null;
   children?: ReactNode;
 };
 
-export function MapCanvas({ map, layers, svgRef, worldRef, hiddenId, children }: CanvasProps) {
+export function MapCanvas({
+  map,
+  layers,
+  svgRef,
+  worldRef,
+  hiddenId,
+  hiddenFeatureId,
+  children,
+}: CanvasProps) {
   return (
     <svg ref={svgRef} className="map-svg size-full" role="img" aria-label="Interactive campus map">
       <defs>
@@ -172,7 +199,12 @@ export function MapCanvas({ map, layers, svgRef, worldRef, hiddenId, children }:
         </filter>
       </defs>
       <g ref={worldRef}>
-        <StaticLayers map={map} layers={layers} hiddenId={hiddenId} />
+        <StaticLayers
+          map={map}
+          layers={layers}
+          hiddenId={hiddenId}
+          hiddenFeatureId={hiddenFeatureId}
+        />
         {children}
       </g>
     </svg>

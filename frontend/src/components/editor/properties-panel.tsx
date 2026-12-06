@@ -21,6 +21,10 @@ type Props = {
   onRemoveVertex: (index: number) => void;
   onDelete: () => void;
   onClose: () => void;
+  entranceSet: boolean;
+  placingEntrance: boolean;
+  onPlaceEntrance: () => void;
+  onRemoveEntrance: () => void;
 };
 
 const inputClass =
@@ -69,7 +73,7 @@ export function TextInput({
   );
 }
 
-function NumberInput({
+export function NumberInput({
   label,
   value,
   onCommit,
@@ -128,6 +132,10 @@ export function PropertiesPanel({
   onRemoveVertex,
   onDelete,
   onClose,
+  entranceSet,
+  placingEntrance,
+  onPlaceEntrance,
+  onRemoveEntrance,
 }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const scale = georef.metersPerUnit;
@@ -226,6 +234,38 @@ export function PropertiesPanel({
             })
           }
         />
+      </div>
+
+      <div className="mt-5 rounded-2xl border border-line p-3.5">
+        <p className="text-sm font-medium">Entrance</p>
+        <p className="mt-0.5 text-xs text-muted">
+          {entranceSet
+            ? "Connected to the roads and paths, so directions can end here."
+            : "Not connected yet. Directions cannot reach this building."}
+        </p>
+        <div className="mt-3 flex gap-2">
+          <button
+            type="button"
+            onClick={onPlaceEntrance}
+            className={cx(
+              "h-9 flex-1 rounded-xl border text-sm font-medium transition-colors",
+              placingEntrance
+                ? "border-brand bg-brand-soft text-brand"
+                : "border-line hover:bg-brand-soft",
+            )}
+          >
+            {placingEntrance ? "Tap the building edge" : entranceSet ? "Move entrance" : "Place entrance"}
+          </button>
+          {entranceSet && (
+            <button
+              type="button"
+              onClick={onRemoveEntrance}
+              className="h-9 rounded-xl border border-line px-3 text-sm text-muted transition-colors hover:text-danger"
+            >
+              Remove
+            </button>
+          )}
+        </div>
       </div>
 
       <details className="mt-5 rounded-2xl border border-line p-3.5">
