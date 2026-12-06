@@ -3,6 +3,9 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, CircleAlert, Magnet, Send, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DrawLayer, type DrawPointState } from "@/components/editor/draw-layer";
+import { EdgeOverlay } from "@/components/editor/edge-overlay";
+import { EdgePanel } from "@/components/editor/edge-panel";
 import { EditOverlay } from "@/components/editor/edit-overlay";
 import { Palette } from "@/components/editor/palette";
 import { PropertiesPanel } from "@/components/editor/properties-panel";
@@ -21,12 +24,20 @@ import {
   snapValue,
   type Frame,
 } from "@/lib/editor/geometry";
-import { TEMPLATES, buildRing, type Template } from "@/lib/editor/templates";
-import type { AdminBuilding, PublishResult } from "@/lib/editor/types";
+import { pickEdge, snapTo, type Snap } from "@/lib/editor/snapping";
+import { buildRing, type Template } from "@/lib/editor/templates";
+import type {
+  AdminBuilding,
+  AdminEdge,
+  DrawResult,
+  NetworkPayload,
+  PublishResult,
+  Tool,
+} from "@/lib/editor/types";
 import { parseGeoref } from "@/lib/map/geo";
 import { DEFAULT_LAYERS, type LayerKey, type LayerState } from "@/lib/map/layers";
 import { prepareMap } from "@/lib/map/prepare";
-import type { Pt, Snapshot, SnapshotBuilding } from "@/lib/map/types";
+import type { Pt, Snapshot, SnapshotBuilding, SnapshotEdge } from "@/lib/map/types";
 import { useViewport } from "@/lib/map/viewport";
 import "@/components/map/map.css";
 
@@ -38,7 +49,9 @@ type Status =
 
 type Toast = { tone: "error" | "info"; text: string; lines?: string[] } | null;
 
-function merge(previous: SnapshotBuilding, out: AdminBuilding): SnapshotBuilding {
+type Hover = { point: Pt; snap: Snap } | null;
+
+function mergeBuilding(previous: SnapshotBuilding, out: AdminBuilding): SnapshotBuilding {
   return {
     ...previous,
     code: out.code,
@@ -53,8 +66,36 @@ function merge(previous: SnapshotBuilding, out: AdminBuilding): SnapshotBuilding
   };
 }
 
-function created(out: AdminBuilding): SnapshotBuilding {
-  return { ...merge({ destinations: [] } as unknown as SnapshotBuilding, out), id: out.id, destinations: [] };
+function newBuilding(out: AdminBuilding): SnapshotBuilding {
+  return {
+    id: out.id,
+    code: out.code,
+    name: out.name,
+    category_id: out.category_id,
+    description: out.description,
+    aliases: out.aliases,
+    footprint: out.footprint,
+    label_point: out.label_point,
+    entrance_node_id: out.entrance_node_id,
+    style: out.style,
+    destinations: [],
+  };
+}
+
+function toSnapshotEdge(out: AdminEdge): SnapshotEdge {
+  return {
+    id: out.id,
+    a: out.from_node_id,
+    b: out.to_node_id,
+    kind: out.kind,
+    name: out.name,
+    path: out.path,
+    length: out.length,
+    walkable: out.pedestrian_ok && !out.restricted,
+    pedestrian_ok: out.pedestrian_ok,
+    restricted: out.restricted,
+    one_way: out.one_way,
+  };
 }
 
 function nextCode(buildings: SnapshotBuilding[], attempt: number): string {
@@ -70,11 +111,16 @@ export function MapEditor() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [layers, setLayers] = useState<LayerState>(DEFAULT_LAYERS);
+  const [tool, setTool] = useState<Tool>("select");
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<number | null>(null);
   const [draft, setDraft] = useState<Pt[] | null>(null);
   const [frame, setFrame] = useState<Frame | null>(null);
   const [mode, setMode] = useState<"transform" | "reshape">("transform");
   const [armed, setArmed] = useState<Template | null>(null);
+  const [drawing, setDrawing] = useState<DrawPointState[]>([]);
+  const [hover, setHover] = useState<Hover>(null);
+  const [revision, setRevision] = useState(0);
   const [snap, setSnap] = useState(true);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const [toast, setToast] = useState<Toast>(null);
@@ -89,12 +135,17 @@ export function MapEditor() {
   const snapshotRef = useRef<Snapshot | null>(null);
   const selectedRef = useRef<number | null>(null);
   const snapRef = useRef(true);
+  const toolRef = useRef<Tool>("select");
+  const drawingRef = useRef<DrawPointState[]>([]);
+  const hoverFrame = useRef(0);
   const queue = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     snapshotRef.current = snapshot;
     selectedRef.current = selectedId;
     snapRef.current = snap;
+    toolRef.current = tool;
+    drawingRef.current = drawing;
   });
 
   useEffect(() => {
@@ -111,18 +162,6 @@ export function MapEditor() {
     return () => {
       active = false;
     };
-  }, []);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setArmed(null);
-      setSelectedId(null);
-      setDraft(null);
-      setFrame(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   useEffect(() => {
@@ -148,11 +187,38 @@ export function MapEditor() {
     onTap: (element, client) => tapRef.current(element, client),
   });
 
+  const currentScale = useCallback(() => {
+    const raw = svgRef.current?.style.getPropertyValue("--k") ?? "1";
+    const value = Number.parseFloat(raw);
+    return Number.isFinite(value) && value > 0 ? value : 1;
+  }, []);
+
   const enqueue = useCallback((task: () => Promise<void>) => {
     queue.current = queue.current.then(task).catch(() => undefined);
   }, []);
 
-  const select = useCallback((id: number | null) => {
+  const failure = useCallback((error: unknown, fallback: string) => {
+    const message = error instanceof ApiError ? error.message : fallback;
+    setStatus({ kind: "error", message });
+    setToast({ tone: "error", text: message });
+  }, []);
+
+  const applyNetwork = useCallback((payload: NetworkPayload) => {
+    setSnapshot((previous) =>
+      previous ? { ...previous, nodes: payload.nodes, edges: payload.edges } : previous,
+    );
+    setRevision((value) => value + 1);
+  }, []);
+
+  const clearSelection = useCallback(() => {
+    setSelectedId(null);
+    setSelectedEdgeId(null);
+    setDraft(null);
+    setFrame(null);
+  }, []);
+
+  const selectBuilding = useCallback((id: number | null) => {
+    setSelectedEdgeId(null);
     setSelectedId(id);
     setDraft(null);
     setMode("transform");
@@ -161,15 +227,27 @@ export function MapEditor() {
     setFrame(building ? deriveFrame(openRing(building.footprint.coordinates[0])) : null);
   }, []);
 
+  const selectEdge = useCallback((id: number) => {
+    setSelectedId(null);
+    setDraft(null);
+    setFrame(null);
+    setSelectedEdgeId(id);
+  }, []);
+
+  const changeTool = useCallback(
+    (next: Tool) => {
+      setTool(next);
+      setArmed(null);
+      setDrawing([]);
+      setHover(null);
+      clearSelection();
+    },
+    [clearSelection],
+  );
+
   const resetFrame = useCallback((id: number) => {
     const building = snapshotRef.current?.buildings.find((item) => item.id === id);
     if (building) setFrame(deriveFrame(openRing(building.footprint.coordinates[0])));
-  }, []);
-
-  const failure = useCallback((error: unknown, fallback: string) => {
-    const message = error instanceof ApiError ? error.message : fallback;
-    setStatus({ kind: "error", message });
-    setToast({ tone: "error", text: message });
   }, []);
 
   const patchBuilding = useCallback(
@@ -183,7 +261,7 @@ export function MapEditor() {
               ? {
                   ...previous,
                   buildings: previous.buildings.map((item) =>
-                    item.id === id ? merge(item, out) : item,
+                    item.id === id ? mergeBuilding(item, out) : item,
                   ),
                 }
               : previous,
@@ -258,10 +336,11 @@ export function MapEditor() {
             }
           }
           if (out === null) throw new ApiError(409, "A free building code could not be found");
-          const added = created(out);
+          const added = newBuilding(out);
           setSnapshot((previous) =>
             previous ? { ...previous, buildings: [...previous.buildings, added] } : previous,
           );
+          setSelectedEdgeId(null);
           setSelectedId(out.id);
           setFrame(deriveFrame(openRing(out.footprint.coordinates[0])));
           setMode("transform");
@@ -285,30 +364,222 @@ export function MapEditor() {
               ? { ...previous, buildings: previous.buildings.filter((item) => item.id !== id) }
               : previous,
           );
-          setSelectedId(null);
-          setFrame(null);
-          setDraft(null);
+          clearSelection();
           setStatus({ kind: "saved" });
         } catch (error) {
           failure(error, "The building could not be deleted");
         }
       });
     },
+    [enqueue, failure, clearSelection],
+  );
+
+  const patchEdge = useCallback(
+    (id: number, fields: Record<string, unknown>) => {
+      enqueue(async () => {
+        setStatus({ kind: "saving" });
+        try {
+          const out = await api<AdminEdge>(`/edges/${id}`, { method: "PATCH", json: fields });
+          setSnapshot((previous) =>
+            previous
+              ? {
+                  ...previous,
+                  edges: previous.edges.map((item) => (item.id === id ? toSnapshotEdge(out) : item)),
+                }
+              : previous,
+          );
+          setStatus({ kind: "saved" });
+        } catch (error) {
+          failure(error, "The change could not be saved");
+        } finally {
+          setRevision((value) => value + 1);
+        }
+      });
+    },
     [enqueue, failure],
+  );
+
+  const runNetwork = useCallback(
+    (task: () => Promise<NetworkPayload>, fallback: string) => {
+      enqueue(async () => {
+        setStatus({ kind: "saving" });
+        try {
+          applyNetwork(await task());
+          setStatus({ kind: "saved" });
+        } catch (error) {
+          failure(error, fallback);
+          setRevision((value) => value + 1);
+        } finally {
+          setHover(null);
+        }
+      });
+    },
+    [enqueue, applyNetwork, failure],
+  );
+
+  const commitEdgePath = useCallback(
+    (id: number, points: Pt[]) => {
+      patchEdge(id, {
+        path: { type: "LineString", coordinates: points.map(([x, y]) => [round2(x), round2(y)]) },
+      });
+    },
+    [patchEdge],
+  );
+
+  const moveNode = useCallback(
+    (nodeId: number, point: Pt) => {
+      runNetwork(async () => {
+        await api(`/nodes/${nodeId}`, {
+          method: "PATCH",
+          json: { point: { type: "Point", coordinates: [round2(point[0]), round2(point[1])] } },
+        });
+        return api<NetworkPayload>("/network");
+      }, "The junction could not be moved");
+    },
+    [runNetwork],
+  );
+
+  const connectNode = useCallback(
+    (nodeId: number, point: Pt) => {
+      runNetwork(
+        () =>
+          api<NetworkPayload>("/network/connect", {
+            method: "POST",
+            json: { node_id: nodeId, x: round2(point[0]), y: round2(point[1]) },
+          }),
+        "The junction could not be connected",
+      );
+    },
+    [runNetwork],
+  );
+
+  const deleteEdge = useCallback(
+    (id: number) => {
+      setSelectedEdgeId(null);
+      runNetwork(async () => {
+        await api(`/edges/${id}`, { method: "DELETE" });
+        return api<NetworkPayload>("/network/prune", { method: "POST" });
+      }, "The segment could not be deleted");
+    },
+    [runNetwork],
+  );
+
+  const reverseEdge = useCallback(
+    (id: number) => {
+      runNetwork(
+        () => api<NetworkPayload>(`/network/edges/${id}/reverse`, { method: "POST" }),
+        "The direction could not be reversed",
+      );
+    },
+    [runNetwork],
+  );
+
+  const finishDrawing = useCallback(() => {
+    const points = drawingRef.current;
+    const kind = toolRef.current === "path" ? "pathway" : "road";
+    if (points.length < 2) {
+      setDrawing([]);
+      setHover(null);
+      return;
+    }
+    enqueue(async () => {
+      setStatus({ kind: "saving" });
+      try {
+        const result = await api<DrawResult>("/network/draw", {
+          method: "POST",
+          json: {
+            kind,
+            points: points.map((point) => ({
+              x: round2(point.x),
+              y: round2(point.y),
+              snap: point.snap,
+            })),
+          },
+        });
+        applyNetwork(result);
+        setDrawing([]);
+        setHover(null);
+        setTool("select");
+        setSelectedId(null);
+        setSelectedEdgeId(result.created.edges[0] ?? null);
+        setStatus({ kind: "saved" });
+      } catch (error) {
+        failure(error, "The road could not be saved");
+      }
+    });
+  }, [enqueue, applyNetwork, failure]);
+
+  const addDrawPoint = useCallback(
+    (world: Pt) => {
+      const current = snapshotRef.current;
+      if (!current) return;
+      const scale = currentScale();
+      const hit = snapTo(world, current.nodes, current.edges, 14 / scale);
+      const point: Pt = hit
+        ? hit.point
+        : [snapValue(world[0], snapRef.current), snapValue(world[1], snapRef.current)];
+      const list = drawingRef.current;
+      const lastPoint = list[list.length - 1];
+      if (lastPoint && Math.hypot(point[0] - lastPoint.x, point[1] - lastPoint.y) < 10 / scale) {
+        if (list.length >= 2) finishDrawing();
+        return;
+      }
+      setDrawing([
+        ...list,
+        {
+          x: point[0],
+          y: point[1],
+          snap: hit ? (hit.type === "node" ? { type: "node", id: hit.id } : { type: "edge" }) : null,
+        },
+      ]);
+    },
+    [currentScale, finishDrawing],
+  );
+
+  const findSnap = useCallback(
+    (point: Pt, ignoreNodeId: number): Snap => {
+      const current = snapshotRef.current;
+      if (!current) return null;
+      return snapTo(point, current.nodes, current.edges, 14 / currentScale(), ignoreNodeId);
+    },
+    [currentScale],
   );
 
   useEffect(() => {
     tapRef.current = (element, client) => {
+      const world = toWorld(client.x, client.y);
       if (armed) {
-        place(armed, toWorld(client.x, client.y));
+        place(armed, world);
         setArmed(null);
         return;
       }
+      if (tool !== "select") {
+        addDrawPoint(world);
+        return;
+      }
       const key = element?.closest("[data-target]")?.getAttribute("data-target");
-      if (key?.startsWith("building:")) select(Number(key.slice("building:".length)));
-      else select(null);
+      if (key?.startsWith("building:")) {
+        selectBuilding(Number(key.slice("building:".length)));
+        return;
+      }
+      const current = snapshotRef.current;
+      const edge = current ? pickEdge(world, current.edges, 12 / currentScale()) : null;
+      if (edge) selectEdge(edge.edge.id);
+      else clearSelection();
     };
   });
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setArmed(null);
+      setDrawing([]);
+      setHover(null);
+      clearSelection();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [clearSelection]);
 
   const onDrop = useCallback(
     (template: Template, clientX: number, clientY: number) => {
@@ -316,10 +587,19 @@ export function MapEditor() {
       if (!rect) return;
       const inside =
         clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
-      if (inside) place(template, toWorld(clientX, clientY));
+      if (inside) {
+        setTool("select");
+        place(template, toWorld(clientX, clientY));
+      }
     },
     [place, toWorld],
   );
+
+  const onArm = useCallback((template: Template | null) => {
+    setTool("select");
+    setDrawing([]);
+    setArmed(template);
+  }, []);
 
   const publish = useCallback(async () => {
     if (publishing === "idle") {
@@ -359,9 +639,12 @@ export function MapEditor() {
 
   const selected =
     selectedId === null ? undefined : snapshot.buildings.find((item) => item.id === selectedId);
+  const selectedEdge =
+    selectedEdgeId === null ? undefined : snapshot.edges.find((item) => item.id === selectedEdgeId);
   const ring = draft ?? selected?.footprint.coordinates[0];
   const look = selectedId === null ? undefined : styles.get(selectedId);
-  const editing = Boolean(selected && frame && ring);
+  const editingBuilding = Boolean(selected && frame && ring);
+  const drawingTool = tool !== "select";
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#eaf6ee]">
@@ -369,9 +652,28 @@ export function MapEditor() {
         ref={containerRef}
         className={cx(
           "absolute inset-0 touch-none",
-          armed ? "cursor-crosshair" : "cursor-grab active:cursor-grabbing",
+          armed || drawingTool ? "cursor-crosshair" : "cursor-grab active:cursor-grabbing",
         )}
         {...handlers}
+        onPointerMove={(event) => {
+          handlers.onPointerMove(event);
+          if (toolRef.current === "select" || event.pointerType === "touch") return;
+          const clientX = event.clientX;
+          const clientY = event.clientY;
+          cancelAnimationFrame(hoverFrame.current);
+          hoverFrame.current = requestAnimationFrame(() => {
+            const current = snapshotRef.current;
+            if (!current) return;
+            const world = toWorld(clientX, clientY);
+            const hit = snapTo(world, current.nodes, current.edges, 14 / currentScale());
+            setHover({
+              point: hit
+                ? hit.point
+                : [snapValue(world[0], snapRef.current), snapValue(world[1], snapRef.current)],
+              snap: hit,
+            });
+          });
+        }}
       >
         <MapCanvas
           map={prepared}
@@ -400,6 +702,25 @@ export function MapEditor() {
               }}
             />
           )}
+          {selectedEdge && tool === "select" && (
+            <EdgeOverlay
+              key={`${selectedEdge.id}:${revision}`}
+              edge={selectedEdge}
+              snap={snap}
+              toWorld={toWorld}
+              findSnap={findSnap}
+              onHover={(hit) => setHover(hit ? { point: hit.point, snap: hit } : null)}
+              onPath={(points) => commitEdgePath(selectedEdge.id, points)}
+              onMoveNode={moveNode}
+              onConnectNode={connectNode}
+            />
+          )}
+          <DrawLayer
+            drawing={drawing}
+            hover={hover}
+            nodes={snapshot.nodes}
+            showNodes={drawingTool}
+          />
         </MapCanvas>
       </div>
 
@@ -466,9 +787,11 @@ export function MapEditor() {
       />
 
       <Palette
+        tool={tool}
         armedId={armed?.id ?? null}
-        hiddenOnMobile={editing}
-        onArm={setArmed}
+        hiddenOnMobile={editingBuilding || Boolean(selectedEdge)}
+        onTool={changeTool}
+        onArm={onArm}
         onDrop={onDrop}
       />
 
@@ -496,9 +819,71 @@ export function MapEditor() {
             if (points.length >= 3) commitRing(closeRing(points), null);
           }}
           onDelete={() => removeBuilding(selected.id)}
-          onClose={() => select(null)}
+          onClose={() => selectBuilding(null)}
         />
       )}
+
+      {selectedEdge && tool === "select" && (
+        <EdgePanel
+          key={selectedEdge.id}
+          edge={selectedEdge}
+          metersPerUnit={georef.metersPerUnit}
+          onChange={(fields) => patchEdge(selectedEdge.id, fields)}
+          onReverse={() => reverseEdge(selectedEdge.id)}
+          onDelete={() => deleteEdge(selectedEdge.id)}
+          onClose={clearSelection}
+        />
+      )}
+
+      <AnimatePresence>
+        {drawingTool && (
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 12 }}
+            className="absolute bottom-24 left-1/2 z-30 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 rounded-2xl border border-line bg-surface p-3.5 shadow-xl md:bottom-6"
+          >
+            <p className="text-sm font-medium">
+              {tool === "road" ? "Drawing a road" : "Drawing a path"}
+              {drawing.length > 0 && (
+                <span className="font-normal text-muted"> · {drawing.length} point{drawing.length === 1 ? "" : "s"}</span>
+              )}
+            </p>
+            <p className="mt-0.5 text-xs text-muted">
+              Tap to add points. Tap a junction or an existing road to connect to it. Double-tap the
+              last point, or press Finish.
+            </p>
+            <div className="mt-3 flex gap-2">
+              <button
+                type="button"
+                onClick={() => setDrawing((list) => list.slice(0, -1))}
+                disabled={drawing.length === 0}
+                className="h-9 flex-1 rounded-xl border border-line text-sm transition-colors hover:bg-brand-soft disabled:opacity-50"
+              >
+                Undo point
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDrawing([]);
+                  setHover(null);
+                }}
+                className="h-9 flex-1 rounded-xl border border-line text-sm transition-colors hover:bg-brand-soft"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={finishDrawing}
+                disabled={drawing.length < 2}
+                className="h-9 flex-1 rounded-xl bg-brand text-sm font-medium text-on-brand transition-colors hover:bg-brand-strong disabled:opacity-50"
+              >
+                Finish
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <AnimatePresence>
         {armed && (

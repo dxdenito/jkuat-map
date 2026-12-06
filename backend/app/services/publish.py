@@ -161,6 +161,7 @@ async def build_snapshot(
                 "path": parse_geojson(path),
                 "length": round(edge.length, 2),
                 "walkable": edge.pedestrian_ok and not edge.restricted,
+                "pedestrian_ok": edge.pedestrian_ok,
                 "restricted": edge.restricted,
                 "one_way": edge.one_way,
             }

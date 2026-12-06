@@ -1,12 +1,16 @@
 "use client";
 
+import { Footprints, MousePointer2, Route, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cx } from "@/components/ui";
+import type { Tool } from "@/lib/editor/types";
 import { TEMPLATES, type Template } from "@/lib/editor/templates";
 
 type Props = {
+  tool: Tool;
   armedId: string | null;
   hiddenOnMobile: boolean;
+  onTool: (tool: Tool) => void;
   onArm: (template: Template | null) => void;
   onDrop: (template: Template, clientX: number, clientY: number) => void;
 };
@@ -19,6 +23,12 @@ type Pending = {
   touch: boolean;
   moved: boolean;
 };
+
+const TOOLS: { id: Tool; label: string; icon: LucideIcon }[] = [
+  { id: "select", label: "Select", icon: MousePointer2 },
+  { id: "road", label: "Road", icon: Route },
+  { id: "path", label: "Path", icon: Footprints },
+];
 
 function Glyph({ template, size }: { template: Template; size: string }) {
   const points = template.unit.map(([x, y]) => `${x},${y}`).join(" ");
@@ -36,7 +46,7 @@ function Glyph({ template, size }: { template: Template; size: string }) {
   );
 }
 
-export function Palette({ armedId, hiddenOnMobile, onArm, onDrop }: Props) {
+export function Palette({ tool, armedId, hiddenOnMobile, onTool, onArm, onDrop }: Props) {
   const [drag, setDrag] = useState<{ template: Template; x: number; y: number } | null>(null);
   const pending = useRef<Pending | null>(null);
 
@@ -78,10 +88,29 @@ export function Palette({ armedId, hiddenOnMobile, onArm, onDrop }: Props) {
     <>
       <div
         className={cx(
-          "absolute bottom-3 left-3 right-3 z-20 flex gap-2 overflow-x-auto rounded-2xl border border-line bg-surface/95 p-2 shadow-lg backdrop-blur md:bottom-auto md:right-auto md:top-20 md:w-[4.75rem] md:flex-col",
+          "absolute bottom-3 left-3 right-3 z-20 flex items-center gap-2 overflow-x-auto rounded-2xl border border-line bg-surface/95 p-2 shadow-lg backdrop-blur md:bottom-auto md:right-auto md:top-20 md:max-h-[calc(100%-6rem)] md:w-[4.75rem] md:flex-col md:items-stretch md:overflow-y-auto",
           hiddenOnMobile && "max-md:hidden",
         )}
       >
+        {TOOLS.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => onTool(id)}
+            className={cx(
+              "flex w-16 shrink-0 flex-col items-center gap-1 rounded-xl border px-1 py-2 text-[11px] transition-colors md:w-full",
+              tool === id
+                ? "border-brand bg-brand-soft text-brand"
+                : "border-transparent text-muted hover:bg-brand-soft",
+            )}
+          >
+            <Icon className="size-6" />
+            {label}
+          </button>
+        ))}
+
+        <span className="mx-1 h-10 w-px shrink-0 bg-line md:mx-0 md:h-px md:w-full" />
+
         {TEMPLATES.map((template) => (
           <button
             key={template.id}

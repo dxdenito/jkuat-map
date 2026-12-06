@@ -23,3 +23,26 @@ export type PublishResult = {
   stats: Record<string, number>;
   warnings: string[];
 };
+
+import type { LineGeometry, SnapshotEdge, SnapshotNode } from "@/lib/map/types";
+
+export type Tool = "select" | "road" | "path";
+
+export type NetworkPayload = { nodes: SnapshotNode[]; edges: SnapshotEdge[] };
+
+export type DrawResult = NetworkPayload & { created: { edges: number[] } };
+
+export type AdminEdge = {
+  id: number;
+  campus_id: number;
+  from_node_id: number;
+  to_node_id: number;
+  kind: "road" | "pathway";
+  name: string | null;
+  path: LineGeometry;
+  length: number;
+  pedestrian_ok: boolean;
+  restricted: boolean;
+  one_way: boolean;
+  is_active: boolean;
+};

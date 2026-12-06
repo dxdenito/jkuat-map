@@ -44,6 +44,7 @@ export type SnapshotEdge = {
   path: LineGeometry;
   length: number;
   walkable: boolean;
+  pedestrian_ok?: boolean;
   restricted: boolean;
   one_way: boolean;
 };

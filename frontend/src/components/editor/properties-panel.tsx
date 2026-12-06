@@ -26,7 +26,7 @@ type Props = {
 const inputClass =
   "h-10 w-full rounded-xl border border-line bg-surface px-3 text-sm outline-none transition focus:border-brand focus:ring-4 focus:ring-brand/15";
 
-function TextInput({
+export function TextInput({
   label,
   value,
   onCommit,
