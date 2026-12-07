@@ -17,6 +17,7 @@ from app.api.v1 import (
     placement,
     public,
     settings,
+    users,
 )
 
 api_router = APIRouter(dependencies=[Depends(verify_origin)])
@@ -35,3 +36,4 @@ api_router.include_router(network.router)
 api_router.include_router(map.router)
 api_router.include_router(public.router)
 api_router.include_router(placement.router)
+api_router.include_router(users.router)

@@ -9,7 +9,9 @@ from app.core.permissions import Permission
 from app.models.user import User
 from app.schemas.settings import EmailSettingsIn, EmailSettingsOut, EmailTestIn
 from app.services import audit, mailer
-from app.services.site_settings import set_setting
+from app.services.site_settings import get_setting, set_setting
+from pydantic import BaseModel, Field, model_validator
+from app.services.maintenance import DEFAULT_AUDIT_DAYS
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -112,3 +114,47 @@ async def test_email(
     )
     await session.commit()
     return {"status": "sent"}
+
+class RetentionIn(BaseModel):
+    audit_days: int = Field(ge=0, le=3650)
+
+    @model_validator(mode="after")
+    def check_range(self):
+        if 0 < self.audit_days < 30:
+            raise ValueError(
+                "Keep audit entries for at least 30 days, or use 0 to keep them forever"
+            )
+        return self
+
+
+class RetentionOut(BaseModel):
+    audit_days: int
+
+
+@router.get("/retention", response_model=RetentionOut)
+async def get_retention(
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(require_permission(Permission.SETTINGS_MANAGE)),
+):
+    days = await get_setting(session, "retention.audit_days", DEFAULT_AUDIT_DAYS)
+    return RetentionOut(audit_days=int(days))
+
+
+@router.put("/retention", response_model=RetentionOut)
+async def update_retention(
+    data: RetentionIn,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(require_permission(Permission.SETTINGS_MANAGE)),
+):
+    before = await get_setting(session, "retention.audit_days", DEFAULT_AUDIT_DAYS)
+    await set_setting(session, "retention.audit_days", data.audit_days)
+    await audit.record(
+        session,
+        "settings.retention.update",
+        entity_type="settings",
+        entity_id="retention",
+        before={"audit_days": before},
+        after={"audit_days": data.audit_days},
+    )
+    await session.commit()
+    return RetentionOut(audit_days=data.audit_days)

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -9,7 +9,7 @@ from app.models.campus import Building, Destination
 from app.models.user import User
 from app.schemas.destination import DestinationIn, DestinationOut, DestinationUpdate
 from app.services import audit
-from app.services.text import destination_search_text
+from app.services.text import destination_search_text, normalize
 
 router = APIRouter(tags=["destinations"])
 
@@ -170,3 +170,44 @@ async def delete_destination(
     )
     await session.commit()
     return Response(status_code=204)
+
+class DestinationListOut(DestinationOut):
+    building_name: str
+    building_code: str
+
+
+@router.get("/destinations", response_model=list[DestinationListOut])
+async def search_destinations(
+    q: str | None = Query(None, max_length=100),
+    building_id: int | None = None,
+    limit: int = Query(50, ge=1, le=200),
+    after_id: int | None = None,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    stmt = (
+        select(Destination, Building.name, Building.code)
+        .join(Building, Building.id == Destination.building_id)
+        .where(Destination.deleted_at.is_(None), Building.deleted_at.is_(None))
+        .order_by(Destination.id)
+        .limit(limit)
+    )
+    if building_id is not None:
+        stmt = stmt.where(Destination.building_id == building_id)
+    if after_id is not None:
+        stmt = stmt.where(Destination.id > after_id)
+    if q:
+        needle = normalize(q)
+        if needle:
+            stmt = stmt.where(Destination.search_text.contains(needle, autoescape=True))
+    rows = (await session.execute(stmt)).all()
+    return [
+        DestinationListOut.model_validate(
+            {
+                **DestinationOut.model_validate(destination).model_dump(),
+                "building_name": name,
+                "building_code": code,
+            }
+        )
+        for destination, name, code in rows
+    ]

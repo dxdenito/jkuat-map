@@ -6,13 +6,15 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   Briefcase,
   Building2,
-  Landmark,
+  Clock,
+  Crosshair,
   LayoutDashboard,
   LogOut,
   Mail,
   Map,
   Menu,
   ScrollText,
+  Tags,
   Users,
   X,
   type LucideIcon,
@@ -33,12 +35,14 @@ type NavItem = {
 const NAV: NavItem[] = [
   { href: "/admin", label: "Dashboard", icon: LayoutDashboard, ready: true },
   { href: "/admin/map", label: "Map editor", icon: Map, ready: true },
-  { href: "/admin/buildings", label: "Buildings", icon: Building2, ready: false },
-  { href: "/admin/offices", label: "Offices", icon: Briefcase, ready: false },
-  { href: "/admin/facilities", label: "Facilities", icon: Landmark, ready: false },
-  { href: "/admin/users", label: "Users", icon: Users, ready: false, roles: ["super_admin"] },
+  { href: "/admin/buildings", label: "Buildings", icon: Building2, ready: true },
+  { href: "/admin/offices", label: "Offices", icon: Briefcase, ready: true },
+  { href: "/admin/categories", label: "Categories", icon: Tags, ready: true },
+  { href: "/admin/users", label: "Users", icon: Users, ready: true, roles: ["super_admin"] },
   { href: "/admin/audit", label: "Audit log", icon: ScrollText, ready: true, roles: ["super_admin"] },
   { href: "/admin/settings/email", label: "Email settings", icon: Mail, ready: true, roles: ["super_admin"] },
+  { href: "/admin/settings/calibration", label: "GPS calibration", icon: Crosshair, ready: true, roles: ["super_admin"] },
+  { href: "/admin/settings/retention", label: "Data retention", icon: Clock, ready: true, roles: ["super_admin"] },
 ];
 
 function NavList({ user, onNavigate }: { user: User; onNavigate?: () => void }) {
@@ -109,11 +113,17 @@ function UserCard({ user }: { user: User }) {
           <p className="truncate text-xs text-muted">{roleLabel(user.role)}</p>
         </div>
       </div>
+      <Link
+        href="/admin/account"
+        className="mt-3 flex h-10 w-full items-center justify-center rounded-xl border border-line text-sm transition-colors hover:bg-brand-soft"
+      >
+        Account and password
+      </Link>
       <button
         type="button"
         onClick={signOut}
         disabled={busy}
-        className="mt-3 flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-line text-sm transition-colors hover:bg-brand-soft disabled:opacity-60"
+        className="mt-2 flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-line text-sm transition-colors hover:bg-brand-soft disabled:opacity-60"
       >
         <LogOut className="size-4" />
         Sign out

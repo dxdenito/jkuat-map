@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -9,9 +9,10 @@ from app.core.config import settings
 from app.core.context import get_context
 from app.core.cookies import REFRESH_COOKIE, clear_auth_cookies, set_auth_cookies
 from app.core.db import get_session
-from app.core.security import DUMMY_HASH, create_access_token, verify_password
+from app.core.security import DUMMY_HASH, create_access_token, hash_password, verify_password
+from app.models.refresh_token import RefreshToken
 from app.models.user import User
-from app.schemas.auth import LoginIn, UserOut
+from app.schemas.auth import LoginIn, PasswordChangeIn, UserOut
 from app.services import audit, auth_session, login_guard
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -76,6 +77,7 @@ async def login(
         ctx.actor_id = user.id
         ctx.actor_email = user.email
         ctx.actor_role = user.role
+    user.last_login_at = func.now()
     refresh_token = await auth_session.create_refresh_token(session, user.id)
     await audit.record(session, "auth.login", entity_type="user", entity_id=user.id)
     await session.commit()
@@ -144,4 +146,46 @@ async def logout(request: Request, session: AsyncSession = Depends(get_session))
 
 @router.get("/me", response_model=UserOut)
 async def me(user: User = Depends(get_current_user)):
+    return user
+
+
+@router.post("/password", response_model=UserOut)
+async def change_password(
+    data: PasswordChangeIn,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    valid = await run_in_threadpool(verify_password, data.current_password, user.password_hash)
+    if not valid:
+        await audit.record(
+            session,
+            "auth.password.change",
+            outcome="failure",
+            entity_type="user",
+            entity_id=user.id,
+            meta={"reason": "bad_current_password"},
+        )
+        await session.commit()
+        raise HTTPException(status_code=400, detail="The current password is incorrect")
+    if data.current_password == data.new_password:
+        raise HTTPException(status_code=422, detail="Choose a password you have not used just now")
+
+    user.password_hash = await run_in_threadpool(hash_password, data.new_password)
+    user.must_change_password = False
+    user.token_version += 1
+    await session.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user.id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=func.now())
+    )
+    refresh_token = await auth_session.create_refresh_token(session, user.id)
+    await audit.record(session, "auth.password.change", entity_type="user", entity_id=user.id)
+    await session.commit()
+
+    set_auth_cookies(
+        response,
+        create_access_token(str(user.id), user.role, user.token_version),
+        refresh_token,
+    )
     return user

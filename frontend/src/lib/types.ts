@@ -5,6 +5,7 @@ export type User = {
   email: string;
   full_name: string;
   role: Role;
+  must_change_password: boolean;
 };
 
 export function roleLabel(role: Role): string {
