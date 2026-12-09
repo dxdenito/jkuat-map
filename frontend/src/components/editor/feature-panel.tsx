@@ -20,6 +20,7 @@ type Props = {
 };
 
 const AREA_LAYERS: [string, string][] = [
+  ["boundary", "Campus outline"],
   ["garden", "Garden"],
   ["water", "Water"],
   ["sports", "Sports field"],
@@ -182,9 +183,9 @@ export function FeaturePanel({
               }
             />
             <TextInput
-              key={`desc:${feature.id}:${feature.description}`}
+              key={`desc:${feature.id}:${feature.description ?? ""}`}
               label="Description"
-              value={feature.description}
+              value={feature.description ?? ""}
               multiline
               onCommit={(value) => onMeta({ description: value })}
             />

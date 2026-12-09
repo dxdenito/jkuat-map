@@ -7,6 +7,7 @@ import {
   Footprints,
   Landmark,
   MousePointer2,
+  PenTool,
   Route,
   TreePine,
   type LucideIcon,
@@ -44,6 +45,7 @@ const TOOLS: { id: Tool; label: string; icon: LucideIcon }[] = [
   { id: "select", label: "Select", icon: MousePointer2 },
   { id: "road", label: "Road", icon: Route },
   { id: "path", label: "Path", icon: Footprints },
+  { id: "area", label: "Outline", icon: PenTool },
 ];
 
 const ICONS: Record<PresetIcon, LucideIcon> = {

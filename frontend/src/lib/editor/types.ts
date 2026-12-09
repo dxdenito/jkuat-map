@@ -27,7 +27,7 @@ export type PublishResult = {
 
 import type { LineGeometry, SnapshotEdge, SnapshotNode } from "@/lib/map/types";
 
-export type Tool = "select" | "road" | "path";
+export type Tool = "select" | "road" | "path" | "area";
 
 export type NetworkPayload = { nodes: SnapshotNode[]; edges: SnapshotEdge[] };
 

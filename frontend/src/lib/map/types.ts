@@ -53,6 +53,7 @@ export type SnapshotFeature = {
   id: number;
   layer: string;
   name: string;
+  description?: string;
   aliases: string[];
   category_id: number | null;
   geometry: Geometry;
@@ -68,6 +69,7 @@ export type SnapshotCategory = {
   slug: string;
   name: string;
   style: Record<string, unknown>;
+  sort_order?: number;
 };
 
 export type Snapshot = {

@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, CircleAlert, Magnet, Send, X } from "lucide-react";
+import { Check, CircleAlert, Magnet, Redo2, RotateCcw, Send, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DrawLayer, type DrawPointState } from "@/components/editor/draw-layer";
 import { EdgeOverlay } from "@/components/editor/edge-overlay";
@@ -28,7 +28,7 @@ import {
   snapValue,
   type Frame,
 } from "@/lib/editor/geometry";
-import { pickAreaFeature, pickPointFeature } from "@/lib/editor/hit-test";
+import { pickAreaFeature, pickBoundaryEdge, pickPointFeature } from "@/lib/editor/hit-test";
 import { ringFromUnit, type Preset } from "@/lib/editor/presets";
 import { pickEdge, snapTo, type Snap } from "@/lib/editor/snapping";
 import type {
@@ -49,6 +49,9 @@ import { COLORS, RECREATION } from "@/lib/map/style";
 import type { Pt, Snapshot, SnapshotBuilding, SnapshotEdge, SnapshotFeature } from "@/lib/map/types";
 import { useViewport } from "@/lib/map/viewport";
 import "@/components/map/map.css";
+import { AreaDrawBar } from "@/components/editor/area-draw-bar";
+import { AreaDrawLayer } from "@/components/editor/area-draw-layer";
+import { useAreaDraw } from "@/lib/editor/use-area-draw";
 
 type Status =
   | { kind: "idle" }
@@ -63,12 +66,20 @@ type Hover = { point: Pt; snap: Snap } | null;
 type Selection = { kind: "building" | "feature" | "edge" | "gate"; id: number } | null;
 
 const AREA_LOOK: Record<string, { fill: string; stroke: string }> = {
+  boundary: { fill: "rgba(31, 157, 106, 0.08)", stroke: COLORS.accent },
   garden: { fill: COLORS.garden, stroke: COLORS.gardenEdge },
   water: { fill: COLORS.water, stroke: COLORS.waterEdge },
   parking: { fill: COLORS.parking, stroke: COLORS.parkingEdge },
   sports: RECREATION.sports,
   playground: RECREATION.playground,
   swimming_pool: RECREATION.swimming_pool,
+};
+
+const AREA_DEFAULTS: Record<string, { name: string; searchable: boolean }> = {
+  sports: { name: "Sports field", searchable: true },
+  parking: { name: "Parking", searchable: true },
+  playground: { name: "Playground", searchable: true },
+  swimming_pool: { name: "Swimming pool", searchable: true },
 };
 
 function polygonOf(feature: SnapshotFeature | undefined): Pt[] | null {
@@ -127,6 +138,7 @@ function toSnapshotFeature(out: AdminFeature): SnapshotFeature {
     id: out.id,
     layer: out.layer,
     name: out.name,
+    description: out.description,
     aliases: out.aliases,
     category_id: out.category_id,
     geometry: out.geometry,
@@ -147,7 +159,7 @@ function nextCode(buildings: SnapshotBuilding[], attempt: number): string {
 }
 
 export function MapEditor() {
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [snapshot, setSnapshotState] = useState<Snapshot | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [layers, setLayers] = useState<LayerState>(DEFAULT_LAYERS);
   const [tool, setTool] = useState<Tool>("select");
@@ -183,9 +195,21 @@ export function MapEditor() {
   const drawingRef = useRef<DrawPointState[]>([]);
   const hoverFrame = useRef(0);
   const queue = useRef<Promise<void>>(Promise.resolve());
+  const past = useRef<Snapshot[]>([]);
+  const future = useRef<Snapshot[]>([]);
+  const [history, setHistory] = useState({ undo: 0, redo: 0 });
+  const [reverting, setReverting] = useState(false);
+
+  const setSnapshot = useCallback(
+    (value: Snapshot | null | ((previous: Snapshot | null) => Snapshot | null)) => {
+      const next = typeof value === "function" ? value(snapshotRef.current) : value;
+      snapshotRef.current = next;
+      setSnapshotState(next);
+    },
+    [],
+  );
 
   useEffect(() => {
-    snapshotRef.current = snapshot;
     selectionRef.current = selection;
     snapRef.current = snap;
     toolRef.current = tool;
@@ -269,9 +293,17 @@ export function MapEditor() {
       handlersAfter?: { onError?: () => void; onDone?: () => void },
     ) => {
       enqueue(async () => {
+        const before = snapshotRef.current;
         setStatus({ kind: "saving" });
         try {
           await task();
+          const after = snapshotRef.current;
+          if (before && after && before !== after) {
+            past.current.push(before);
+            if (past.current.length > 50) past.current.shift();
+            future.current = [];
+            setHistory({ undo: past.current.length, redo: 0 });
+          }
           setStatus({ kind: "saved" });
         } catch (error) {
           failure(error, fallback);
@@ -808,6 +840,32 @@ export function MapEditor() {
     [currentScale],
   );
 
+  const createArea = useCallback(
+    (points: Pt[], layer: string) => {
+      const ring = [...points, points[0]].map(([x, y]) => [round2(x), round2(y)]);
+      const preset = AREA_DEFAULTS[layer];
+      createFeature(
+        {
+          layer,
+          name: preset?.name ?? "",
+          is_searchable: preset?.searchable ?? false,
+          geometry: { type: "Polygon", coordinates: [ring] },
+        },
+        false,
+      );
+      setTool("select");
+    },
+    [createFeature],
+  );
+
+  const area = useAreaDraw({
+    active: tool === "area",
+    snap,
+    currentScale,
+    toWorld,
+    onFinish: createArea,
+  });
+
   const uploadReference = useCallback(
     async (file: File, resizeMap: boolean) => {
       if (campusId === null) return;
@@ -865,6 +923,10 @@ export function MapEditor() {
         placeEntrance(world);
         return;
       }
+      if (tool === "area") {
+        area.add(world);
+        return;
+      }
       if (tool !== "select") {
         addDrawPoint(world);
         return;
@@ -891,6 +953,13 @@ export function MapEditor() {
         select({ kind: "edge", id: edgeHit.edge.id });
         return;
       }
+
+      const boundaryHit = pickBoundaryEdge(world, data.features, 12 / scale);
+      if (boundaryHit) {
+        select({ kind: "feature", id: boundaryHit.id });
+        return;
+      }
+
       const areaHit = pickAreaFeature(world, data.features);
       select(areaHit ? { kind: "feature", id: areaHit.id } : null);
     };
@@ -949,6 +1018,114 @@ export function MapEditor() {
       setPublishing("idle");
     }
   }, [publishing, failure]);
+
+   const restoreTo = useCallback(
+    (target: Snapshot) =>
+      api<Snapshot>("/map/restore", {
+        method: "POST",
+        json: {
+          buildings: target.buildings.map((building) => ({ ...building, destinations: undefined })),
+          features: target.features,
+          nodes: target.nodes,
+          edges: target.edges,
+        },
+      }),
+    [],
+  );
+
+  const stepHistory = useCallback(
+    (direction: "undo" | "redo") => {
+      enqueue(async () => {
+        const source = direction === "undo" ? past.current : future.current;
+        const other = direction === "undo" ? future.current : past.current;
+        const target = source.pop();
+        const current = snapshotRef.current;
+        if (!target || !current) {
+          setHistory({ undo: past.current.length, redo: future.current.length });
+          return;
+        }
+        setStatus({ kind: "saving" });
+        try {
+          const fresh = await restoreTo(target);
+          other.push(current);
+          setSnapshot(() => fresh);
+          select(null);
+          setRevision((value) => value + 1);
+          setStatus({ kind: "saved" });
+        } catch (error) {
+          past.current = [];
+          future.current = [];
+          failure(error, "That change could not be undone, so the history was cleared");
+        } finally {
+          setHistory({ undo: past.current.length, redo: future.current.length });
+        }
+      });
+    },
+    [enqueue, restoreTo, failure, select, setSnapshot],
+  );
+
+  const revertToPublished = useCallback(() => {
+    enqueue(async () => {
+      setStatus({ kind: "saving" });
+      try {
+        const fresh = await api<Snapshot>("/map/revert", { method: "POST", json: {} });
+        setSnapshot(() => fresh);
+        past.current = [];
+        future.current = [];
+        setHistory({ undo: 0, redo: 0 });
+        select(null);
+        setRevision((value) => value + 1);
+        setStatus({ kind: "saved" });
+        setToast({
+          tone: "info",
+          text: "Unpublished changes were discarded. The editor now matches the public map.",
+        });
+      } catch (error) {
+        failure(error, "The map could not be reverted");
+      }
+    });
+  }, [enqueue, failure, select, setSnapshot]);
+
+  const requestRevert = useCallback(() => {
+    if (!reverting) {
+      setReverting(true);
+      return;
+    }
+    setReverting(false);
+    revertToPublished();
+  }, [reverting, revertToPublished]);
+
+  useEffect(() => {
+    if (!reverting) return;
+    const timer = window.setTimeout(() => setReverting(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [reverting]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === "z") {
+        event.preventDefault();
+        stepHistory(event.shiftKey ? "redo" : "undo");
+      } else if (key === "y") {
+        event.preventDefault();
+        stepHistory("redo");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [stepHistory]); 
 
   const toggleLayer = useCallback((key: LayerKey) => {
     setLayers((current) => ({ ...current, [key]: !current[key] }));
@@ -1011,6 +1188,10 @@ export function MapEditor() {
         {...handlers}
         onPointerMove={(event) => {
           handlers.onPointerMove(event);
+          if (toolRef.current === "area") {
+            if (event.pointerType !== "touch") area.hoverAt(event.clientX, event.clientY);
+            return;
+          }
           if (toolRef.current === "select" || event.pointerType === "touch") return;
           const clientX = event.clientX;
           const clientY = event.clientY;
@@ -1120,6 +1301,7 @@ export function MapEditor() {
             nodes={snapshot.nodes}
             showNodes={drawingTool}
           />
+          <AreaDrawLayer points={area.points} hover={area.hover} />
         </MapCanvas>
       </div>
 
@@ -1188,6 +1370,17 @@ export function MapEditor() {
         </div>
       </div>
 
+      {tool === "area" && (
+        <AreaDrawBar
+          count={area.points.length}
+          layer={area.layer}
+          onLayer={area.setLayer}
+          onUndo={area.undo}
+          onCancel={area.cancel}
+          onFinish={area.finish}
+        />
+      )}
+
       <MapControls
         layers={layers}
         onToggleLayer={toggleLayer}
@@ -1195,6 +1388,43 @@ export function MapEditor() {
         onZoomOut={() => zoomBy(1 / 1.6)}
         onFit={fit}
       />
+
+      <div className="absolute right-3 top-[19rem] z-20 flex flex-col gap-2 md:right-4">
+        <button
+          type="button"
+          onClick={() => stepHistory("undo")}
+          disabled={history.undo === 0}
+          aria-label="Undo"
+          title="Undo (Ctrl+Z)"
+          className="flex size-11 items-center justify-center rounded-2xl border border-line bg-surface/95 shadow-md backdrop-blur transition-colors hover:bg-brand-soft disabled:opacity-40"
+        >
+          <Undo2 className="size-[18px]" />
+        </button>
+        <button
+          type="button"
+          onClick={() => stepHistory("redo")}
+          disabled={history.redo === 0}
+          aria-label="Redo"
+          title="Redo (Ctrl+Shift+Z)"
+          className="flex size-11 items-center justify-center rounded-2xl border border-line bg-surface/95 shadow-md backdrop-blur transition-colors hover:bg-brand-soft disabled:opacity-40"
+        >
+          <Redo2 className="size-[18px]" />
+        </button>
+        <button
+          type="button"
+          onClick={requestRevert}
+          aria-label="Discard all unpublished changes"
+          title={reverting ? "Tap again to discard everything since the last publish" : "Revert to the published map"}
+          className={cx(
+            "flex size-11 items-center justify-center rounded-2xl border shadow-md backdrop-blur transition-colors",
+            reverting
+              ? "border-danger bg-danger text-white"
+              : "border-line bg-surface/95 hover:bg-brand-soft",
+          )}
+        >
+          <RotateCcw className="size-[18px]" />
+        </button>
+      </div>
 
       <Palette
         tool={tool}
@@ -1281,7 +1511,7 @@ export function MapEditor() {
       )}
 
       <AnimatePresence>
-        {drawingTool && (
+        {(tool === "road" || tool === "path") && (
           <motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}

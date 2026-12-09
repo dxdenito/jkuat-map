@@ -157,6 +157,7 @@ const StaticLayers = memo(function StaticLayers({
         map.labels.map((label) => (
           <g
             key={label.key}
+            data-label={label.key}
             className={label.level === "near" ? "lbl-near" : "lbl-mid"}
             transform={`translate(${label.point[0]} ${label.point[1]})`}
             pointerEvents="none"

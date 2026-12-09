@@ -36,3 +36,29 @@ export function pickAreaFeature(point: Pt, features: SnapshotFeature[]): Snapsho
   }
   return null;
 }
+
+function distanceToSegment(point: Pt, a: Pt, b: Pt): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const span = dx * dx + dy * dy;
+  const t =
+    span === 0
+      ? 0
+      : Math.max(0, Math.min(1, ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / span));
+  return Math.hypot(point[0] - (a[0] + t * dx), point[1] - (a[1] + t * dy));
+}
+
+export function pickBoundaryEdge(
+  point: Pt,
+  features: SnapshotFeature[],
+  radius: number,
+): SnapshotFeature | null {
+  for (const feature of features) {
+    if (feature.layer !== "boundary" || feature.geometry.type !== "Polygon") continue;
+    const ring = feature.geometry.coordinates[0];
+    for (let i = 0; i < ring.length - 1; i++) {
+      if (distanceToSegment(point, ring[i], ring[i + 1]) <= radius) return feature;
+    }
+  }
+  return null;
+}

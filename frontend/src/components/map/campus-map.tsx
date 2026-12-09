@@ -23,6 +23,7 @@ import { COLORS } from "@/lib/map/style";
 import type { Pt, SearchResult, Snapshot } from "@/lib/map/types";
 import { useViewport, type Insets } from "@/lib/map/viewport";
 import "./map.css";
+import { useLabelDeclutter } from "@/lib/map/declutter";
 
 const OUTSIDE_MARGIN = 150;
 
@@ -126,6 +127,8 @@ export function CampusMap() {
     ready: map !== null,
     onTap: (element, client) => tapRef.current(element, client),
   });
+
+  useLabelDeclutter(svgRef, worldRef, map, layers.labels);
 
   const select = useCallback(
     (next: Selection) => {
@@ -245,8 +248,19 @@ export function CampusMap() {
   const target = selection && map ? (map.targets.get(selection.key) ?? null) : null;
   const inDirections = directions.destination !== null;
 
+  const announcement = directions.route
+    ? `Route found. ${Math.max(1, Math.round(directions.route.duration / 60))} minutes, ${Math.round(directions.route.distance)} meters. ${directions.route.steps[directions.activeStep]?.text ?? ""}`
+    : target
+      ? `Selected ${target.name}`
+      : "";
+
   return (
     <div className="relative h-dvh w-full overflow-hidden" style={{ background: COLORS.surface }}>
+      
+      <p className="sr-only" aria-live="polite">
+        {announcement}
+      </p>
+
       <div
         ref={containerRef}
         className={`absolute inset-0 touch-none ${directions.picking ? "cursor-crosshair" : "cursor-grab active:cursor-grabbing"}`}

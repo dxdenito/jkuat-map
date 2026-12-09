@@ -172,6 +172,7 @@ async def build_snapshot(
                 "id": feature.id,
                 "layer": feature.layer,
                 "name": feature.name,
+                "description": feature.description,
                 "aliases": list(feature.aliases or []),
                 "category_id": feature.category_id,
                 "geometry": parse_geojson(geometry),
