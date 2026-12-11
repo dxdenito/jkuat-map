@@ -1,3 +1,4 @@
+import { SHAPES } from "@/lib/map/style";
 import type { Pt } from "@/lib/map/types";
 
 export type Bounds = { minX: number; minY: number; maxX: number; maxY: number };
@@ -34,8 +35,14 @@ export function linePath(points: Pt[]): string {
   return d;
 }
 
+export function polygonPath(ring: Pt[]): string {
+  const points = ring.slice(0, -1);
+  if (points.length < 3) return "";
+  return `${linePath(points)}Z`;
+}
+
 export function smoothLinePath(points: Pt[]): string {
-  if (points.length < 3) return linePath(points);
+  if (!SHAPES.smoothRoads || points.length < 3) return linePath(points);
   let d = `M${fmt(points[0][0])} ${fmt(points[0][1])}`;
   for (let i = 1; i < points.length - 1; i++) {
     const [x, y] = points[i];
@@ -48,6 +55,7 @@ export function smoothLinePath(points: Pt[]): string {
 }
 
 export function smoothClosedPath(ring: Pt[]): string {
+  if (!SHAPES.smoothGround) return polygonPath(ring);
   const points = ring.slice(0, -1);
   const n = points.length;
   if (n < 3) return "";
@@ -71,14 +79,16 @@ function towards(from: Pt, to: Pt, distance: number): Pt {
 }
 
 export function roundedPolygonPath(ring: Pt[], radius: number): string {
+  if (SHAPES.cornerRadius <= 0) return polygonPath(ring);
+  const reach = Math.min(radius, SHAPES.cornerRadius);
   const points = ring.slice(0, -1);
   const n = points.length;
   if (n < 3) return "";
   let d = "";
   for (let i = 0; i < n; i++) {
     const current = points[i];
-    const before = towards(current, points[(i + n - 1) % n], radius);
-    const after = towards(current, points[(i + 1) % n], radius);
+    const before = towards(current, points[(i + n - 1) % n], reach);
+    const after = towards(current, points[(i + 1) % n], reach);
     d += `${i === 0 ? "M" : "L"}${fmt(before[0])} ${fmt(before[1])}Q${fmt(current[0])} ${fmt(current[1])} ${fmt(after[0])} ${fmt(after[1])}`;
   }
   return `${d}Z`;

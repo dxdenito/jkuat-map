@@ -4,7 +4,7 @@ import { memo, type ReactNode, type RefObject } from "react";
 import { Pin } from "@/components/map/pin";
 import type { LayerState } from "@/lib/map/layers";
 import type { PreparedMap } from "@/lib/map/prepare";
-import { COLORS, WIDTHS } from "@/lib/map/style";
+import { COLORS, SHAPES, WIDTHS } from "@/lib/map/style";
 
 type StaticProps = {
   map: PreparedMap;
@@ -25,12 +25,12 @@ const StaticLayers = memo(function StaticLayers({
         d={map.ground}
         fill={COLORS.ground}
         stroke={COLORS.groundEdge}
-        strokeWidth={4}
-        strokeLinejoin="round"
+        strokeWidth={SHAPES.groundBorder}
+        strokeLinejoin="miter"
       />
 
       {layers.green && (
-        <g strokeLinejoin="round">
+        <g strokeLinejoin="miter">
           {map.gardens
             .filter((garden) => garden.id !== hiddenFeatureId)
             .map((garden) => (
@@ -39,7 +39,7 @@ const StaticLayers = memo(function StaticLayers({
                 d={garden.d}
                 fill={COLORS.garden}
                 stroke={COLORS.gardenEdge}
-                strokeWidth={2}
+                strokeWidth={SHAPES.areaBorder}
               />
             ))}
           {map.waters
@@ -50,19 +50,24 @@ const StaticLayers = memo(function StaticLayers({
                 d={water.d}
                 fill={COLORS.water}
                 stroke={COLORS.waterEdge}
-                strokeWidth={2.5}
+                strokeWidth={SHAPES.areaBorder}
               />
             ))}
         </g>
       )}
 
       {layers.recreation && (
-        <g strokeLinejoin="round" strokeLinecap="round">
+        <g strokeLinejoin="miter" strokeLinecap="round">
           {map.recreation
             .filter((item) => item.id !== hiddenFeatureId)
             .map((item) => (
               <g key={item.id} data-target={item.targetKey ?? undefined}>
-                <path d={item.d} fill={item.fill} stroke={item.stroke} strokeWidth={3} />
+                <path
+                  d={item.d}
+                  fill={item.fill}
+                  stroke={item.stroke}
+                  strokeWidth={SHAPES.areaBorder}
+                />
                 <path
                   d={item.lines}
                   fill="none"
@@ -77,12 +82,17 @@ const StaticLayers = memo(function StaticLayers({
       )}
 
       {layers.parking && (
-        <g strokeLinejoin="round">
+        <g strokeLinejoin="miter">
           {map.parking
             .filter((lot) => lot.id !== hiddenFeatureId)
             .map((lot) => (
               <g key={lot.id} data-target={lot.targetKey ?? undefined}>
-                <path d={lot.d} fill={COLORS.parking} stroke={COLORS.parkingEdge} strokeWidth={2.5} />
+                <path
+                  d={lot.d}
+                  fill={COLORS.parking}
+                  stroke={COLORS.parkingEdge}
+                  strokeWidth={SHAPES.areaBorder}
+                />
                 <text
                   x={lot.center[0]}
                   y={lot.center[1] + 9}
@@ -129,10 +139,10 @@ const StaticLayers = memo(function StaticLayers({
                 d={building.d}
                 fill={building.fill}
                 stroke={building.stroke}
-                strokeWidth={3}
-                strokeLinejoin="round"
+                strokeWidth={SHAPES.buildingBorder}
+                strokeLinejoin="miter"
               />
-              {building.details && (
+              {SHAPES.buildingDetails && building.details && (
                 <path
                   d={building.details}
                   fill="none"

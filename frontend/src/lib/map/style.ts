@@ -60,3 +60,21 @@ export const LAYER_LABELS: Record<string, string> = {
   water: "Water",
   other: "Facility",
 };
+
+export const SHAPES: {
+  cornerRadius: number;
+  smoothGround: boolean;
+  smoothRoads: boolean;
+  buildingBorder: number;
+  areaBorder: number;
+  groundBorder: number;
+  buildingDetails: boolean;
+} = {
+  cornerRadius: 0,
+  smoothGround: false,
+  smoothRoads: false,
+  buildingBorder: 1,
+  areaBorder: 1,
+  groundBorder: 0,
+  buildingDetails: true,
+};
